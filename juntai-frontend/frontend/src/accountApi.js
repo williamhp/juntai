@@ -44,22 +44,24 @@ export async function registerGlobalAccount({ name, email, salt, passwordHash },
   };
 }
 
-export async function getGlobalSuggestedAccounts(excludeAccountId, baseUrl) {
-  const numericExcludeId = typeof excludeAccountId === 'string' && /^\d+$/.test(excludeAccountId)
-    ? Number(excludeAccountId)
-    : NaN;
-  const canExcludeAccount = Number.isSafeInteger(numericExcludeId)
-    && numericExcludeId >= 1
-    && numericExcludeId <= 2147483647;
-  const query = canExcludeAccount
-    ? `?excludeId=${encodeURIComponent(excludeAccountId)}`
-    : '';
+export async function getGlobalSuggestedAccounts(excludeAccount, baseUrl) {
+  const exclusionParameter = typeof excludeAccount === 'string'
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(excludeAccount)
+    ? `excludeEmail=${encodeURIComponent(excludeAccount)}`
+    : typeof excludeAccount === 'string' && /^\d+$/.test(excludeAccount)
+      && Number.isSafeInteger(Number(excludeAccount))
+      && Number(excludeAccount) >= 1
+      && Number(excludeAccount) <= 2147483647
+      ? `excludeId=${encodeURIComponent(excludeAccount)}`
+      : '';
+  const query = exclusionParameter ? `?${exclusionParameter}` : '';
   const result = await requestJson(`/api/users/suggestions${query}`, undefined, baseUrl);
 
   if (!Array.isArray(result.accounts) || result.accounts.some((account) => (
     !account
     || (typeof account.id !== 'string' && typeof account.id !== 'number')
     || typeof account.name !== 'string'
+    || (account.online !== undefined && typeof account.online !== 'boolean')
   ))) {
     throw new Error('A lista global de usuários retornada pelo servidor é inválida.');
   }
@@ -67,5 +69,14 @@ export async function getGlobalSuggestedAccounts(excludeAccountId, baseUrl) {
   return result.accounts.map((account) => ({
     id: String(account.id),
     name: account.name,
+    online: account.online === true,
   }));
+}
+
+export async function updateGlobalUserPresence(credentials, baseUrl) {
+  return requestJson('/api/users/presence', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(credentials),
+  }, baseUrl);
 }

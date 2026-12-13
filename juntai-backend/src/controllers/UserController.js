@@ -26,6 +26,7 @@ function parseRegistration(body) {
 const UserController = {
     listarSugestoes: async (req, res) => {
         const excludeId = req.query.excludeId;
+        const excludeEmail = req.query.excludeEmail;
         const numericExcludeId = excludeId === undefined ? null : Number(excludeId);
         if (excludeId !== undefined && (
             !/^\d+$/.test(excludeId)
@@ -35,11 +36,19 @@ const UserController = {
         )) {
             return res.status(400).json({ erro: 'O identificador da conta é inválido.' });
         }
+        if (excludeEmail !== undefined && (
+            typeof excludeEmail !== 'string'
+            || excludeEmail.length > 150
+            || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(excludeEmail)
+        )) {
+            return res.status(400).json({ erro: 'O e-mail da conta é inválido.' });
+        }
 
         try {
-            const users = await UserModel.getSuggestedUsers(numericExcludeId);
+            const users = await UserModel.getSuggestedUsers(numericExcludeId, excludeEmail);
             return res.status(200).json({ accounts: users });
-        } catch {
+        } catch (error) {
+            console.error('Não foi possível carregar sugestões de usuários:', error.message);
             return res.status(500).json({ erro: 'Não foi possível carregar as sugestões de usuários.' });
         }
     },
@@ -63,7 +72,33 @@ const UserController = {
             if (error.code === 'ER_DUP_ENTRY' || error.errno === 1062) {
                 return res.status(409).json({ erro: 'Já existe uma conta cadastrada com este e-mail.' });
             }
+            console.error('Não foi possível cadastrar a conta:', error.message);
             return res.status(500).json({ erro: 'Não foi possível cadastrar a conta.' });
+        }
+    },
+
+    atualizarPresenca: async (req, res) => {
+        const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const passwordVerifier = typeof req.body?.passwordVerifier === 'string'
+            ? req.body.passwordVerifier
+            : '';
+        if (
+            email.length > 150
+            || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+            || !/^pbkdf2\$120000\$sha256\$[a-f\d]{32}\$[a-f\d]{64}$/i.test(passwordVerifier)
+        ) {
+            return res.status(400).json({ erro: 'Os dados de autenticação enviados são inválidos.' });
+        }
+
+        try {
+            const updated = await UserModel.updatePresence(email, passwordVerifier);
+            if (!updated) {
+                return res.status(401).json({ erro: 'Não foi possível confirmar a conta para atualizar a presença.' });
+            }
+            return res.status(200).json({ status: 'online' });
+        } catch (error) {
+            console.error('Não foi possível atualizar a presença do usuário:', error.message);
+            return res.status(500).json({ erro: 'Não foi possível atualizar sua presença.' });
         }
     },
 };

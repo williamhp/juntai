@@ -3584,6 +3584,14 @@ a {
   background: #4fc28a;
 }
 
+.network-avatar-status.offline {
+  background: #a4acb8;
+}
+
+.network-avatar-status.online {
+  background: #4fc28a;
+}
+
 .network-person-copy {
   display: flex;
   min-width: 0;

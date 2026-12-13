@@ -3,10 +3,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   authenticateAccount,
   deleteAccount,
+  getAccountPresenceCredentials,
   listRegisteredAccounts,
   updateAccountDetails,
   updateAccountPhoto,
 } from './auth';
+import { updateGlobalUserPresence } from './accountApi';
 import { applyPreferences, readPreferences } from './preferences';
 import { markAllNotificationsRead, markNotificationRead, useNotifications } from './notificationStorage';
 import Feed from './Feed';
@@ -415,6 +417,28 @@ function Layout({ user, onLogout, onUpdateProfilePhoto }) {
   const isMobileMenuOpen = mobileMenuState.isOpen && mobileMenuState.pathname === location.pathname;
   const isNetworkPage = ['/amigos', '/comunidades'].includes(location.pathname);
   const isSettingsPage = location.pathname === '/servicos';
+  useEffect(() => {
+    let isActive = true;
+    const sendHeartbeat = async () => {
+      try {
+        const credentials = getAccountPresenceCredentials(user?.email);
+        await updateGlobalUserPresence(credentials);
+      } catch (presenceError) {
+        if (isActive) {
+          const message = presenceError instanceof Error ? presenceError.message : String(presenceError);
+          console.error('Não foi possível atualizar a presença online:', message);
+        }
+      }
+    };
+
+    sendHeartbeat();
+    const heartbeatInterval = window.setInterval(sendHeartbeat, 30_000);
+    return () => {
+      isActive = false;
+      window.clearInterval(heartbeatInterval);
+    };
+  }, [user?.email]);
+
   const logout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');

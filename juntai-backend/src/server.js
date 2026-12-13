@@ -2,6 +2,17 @@ const express = require('express');
 const cors = require('cors');
 const db = require('./db');
 
+async function initializePresenceTable() {
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS user_presence (
+            user_id INT NOT NULL,
+            last_seen TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (user_id),
+            KEY idx_user_presence_last_seen (last_seen)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+}
+
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -19,6 +30,7 @@ app.get('/api/health', async (req, res) => {
 async function startServer() {
     try {
         await db.query('SELECT 1');
+        await initializePresenceTable();
         console.log('✅ Conectado ao TiDB.');
 
         const port = process.env.PORT || 3000;

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getGlobalSuggestedAccounts, registerGlobalAccount } from './accountApi.js';
+import {
+  getGlobalSuggestedAccounts,
+  registerGlobalAccount,
+  updateGlobalUserPresence,
+} from './accountApi.js';
 
 test('global registration sends the password verifier over the API and normalizes its id', async () => {
   const previousFetch = globalThis.fetch;
@@ -29,7 +33,7 @@ test('global registration sends the password verifier over the API and normalize
   }
 });
 
-test('global suggestions return only account ids and names', async () => {
+test('global suggestions normalize account ids and offline state', async () => {
   const previousFetch = globalThis.fetch;
   let requestUrl = '';
   globalThis.fetch = async (url) => {
@@ -42,7 +46,7 @@ test('global suggestions return only account ids and names', async () => {
   try {
     const accounts = await getGlobalSuggestedAccounts('7', 'https://api.example.com');
     assert.equal(requestUrl, 'https://api.example.com/api/users/suggestions?excludeId=7');
-    assert.deepEqual(accounts, [{ id: '42', name: 'Ana Silva' }]);
+    assert.deepEqual(accounts, [{ id: '42', name: 'Ana Silva', online: false }]);
   } finally {
     globalThis.fetch = previousFetch;
   }
@@ -59,7 +63,49 @@ test('global suggestions omit legacy non-numeric account ids', async () => {
   try {
     const accounts = await getGlobalSuggestedAccounts('account-legacy-123', 'https://api.example.com');
     assert.equal(requestUrl, 'https://api.example.com/api/users/suggestions');
-    assert.deepEqual(accounts, [{ id: '42', name: 'Ana Silva' }]);
+    assert.deepEqual(accounts, [{ id: '42', name: 'Ana Silva', online: false }]);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('global suggestions exclude legacy accounts by email and include online state', async () => {
+  const previousFetch = globalThis.fetch;
+  let requestUrl = '';
+  globalThis.fetch = async (url) => {
+    requestUrl = url;
+    return new Response(JSON.stringify({
+      accounts: [{ id: 42, name: 'Ana Silva', online: true }],
+    }), { status: 200 });
+  };
+
+  try {
+    const accounts = await getGlobalSuggestedAccounts('ana@example.com', 'https://api.example.com');
+    assert.equal(requestUrl, 'https://api.example.com/api/users/suggestions?excludeEmail=ana%40example.com');
+    assert.deepEqual(accounts, [{ id: '42', name: 'Ana Silva', online: true }]);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('presence heartbeat sends the signed-in account verifier', async () => {
+  const previousFetch = globalThis.fetch;
+  let requestUrl = '';
+  let requestBody;
+  globalThis.fetch = async (url, options) => {
+    requestUrl = url;
+    requestBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({ status: 'online' }), { status: 200 });
+  };
+
+  try {
+    await updateGlobalUserPresence({
+      email: 'ana@example.com',
+      passwordVerifier: `pbkdf2$120000$sha256$${'a'.repeat(32)}$${'b'.repeat(64)}`,
+    }, 'https://api.example.com');
+    assert.equal(requestUrl, 'https://api.example.com/api/users/presence');
+    assert.equal(requestBody.email, 'ana@example.com');
+    assert.match(requestBody.passwordVerifier, /^pbkdf2\$/);
   } finally {
     globalThis.fetch = previousFetch;
   }

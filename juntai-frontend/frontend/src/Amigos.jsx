@@ -28,7 +28,7 @@ function getPerson(account, index) {
     ...account,
     initials: getInitials(account.name),
     color: avatarColors[index % avatarColors.length],
-    detail: 'Usuário cadastrado no Juntai',
+    detail: account.online ? 'Online agora' : 'Usuário cadastrado no Juntai',
   };
 }
 
@@ -65,8 +65,14 @@ function readFriendsPageState(user) {
 
 function NetworkAvatar({ person }) {
   return (
-    <span className={`network-avatar network-avatar-${person.color}`} aria-hidden="true">
+    <span
+      className={`network-avatar network-avatar-${person.color}`}
+      role="img"
+      aria-label={person.online ? 'Online agora' : 'Offline'}
+      title={person.online ? 'Online agora' : 'Offline'}
+    >
       {person.initials}
+      <span className={`network-avatar-status${person.online ? ' online' : ' offline'}`} />
     </span>
   );
 }
@@ -94,7 +100,7 @@ export default function Amigos({ user }) {
     let isActive = true;
     const refreshGlobalAccounts = async () => {
       try {
-        const suggestions = await getGlobalSuggestedAccounts(currentAccount.id);
+        const suggestions = await getGlobalSuggestedAccounts(currentAccount.email);
         if (!isActive) return;
         setGlobalAccounts(suggestions);
         setGlobalAccountsError('');
@@ -112,12 +118,14 @@ export default function Amigos({ user }) {
       isActive = false;
       window.clearInterval(refreshTimer);
     };
-  }, [currentAccount?.id]);
+  }, [currentAccount?.email, currentAccount?.id]);
 
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const allAccountsById = new Map(accountById);
   globalAccounts.forEach((account) => {
-    if (!allAccountsById.has(account.id)) allAccountsById.set(account.id, account);
+    const mergedAccount = { ...allAccountsById.get(account.id), ...account };
+    allAccountsById.set(account.id, mergedAccount);
+    accountById.set(account.id, mergedAccount);
   });
   const allAccounts = [...allAccountsById.values()];
   const friendIds = new Set(
@@ -129,10 +137,6 @@ export default function Amigos({ user }) {
     request.status === 'pending'
     && (request.fromId === currentAccount?.id || request.toId === currentAccount?.id)
   ));
-  const pendingAccountIds = new Set(relevantRequests.map((request) => (
-    request.fromId === currentAccount?.id ? request.toId : request.fromId
-  )));
-
   const friends = [...friendIds]
     .map((id) => accountById.get(id))
     .filter(Boolean)
@@ -151,7 +155,6 @@ export default function Amigos({ user }) {
     .filter((account) => (
       account.id !== currentAccount?.id
       && !friendIds.has(account.id)
-      && !pendingAccountIds.has(account.id)
     ))
     .map((account, index) => getPerson(account, index));
 

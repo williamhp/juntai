@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  getAccountPresenceCredentials,
   listRegisteredAccounts,
   registerAccount,
   updateAccountDetails,
@@ -97,6 +98,7 @@ test('profile photos persist with account details and can be removed', () => {
       ra: '123',
       email: 'ana@example.com',
     });
+
     assert.equal(listRegisteredAccounts()[0].profilePhoto, photo);
 
     updateAccountPhoto('account-1', null);
@@ -104,6 +106,37 @@ test('profile photos persist with account details and can be removed', () => {
     assert.throws(
       () => updateAccountPhoto('account-1', 'data:image/png;base64,ZmFrZQ=='),
       (error) => error instanceof Error,
+    );
+  } finally {
+    if (previousLocalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousLocalStorage;
+  }
+});
+
+test('presence credentials are derived from the matching local account', () => {
+  const previousLocalStorage = globalThis.localStorage;
+  const accounts = [{
+    id: '42',
+    name: 'Ana Silva',
+    ra: '123',
+    email: 'ana@example.com',
+    salt: 'a'.repeat(32),
+    passwordHash: 'b'.repeat(64),
+  }];
+  const values = new Map([['juntai:accounts', JSON.stringify(accounts)]]);
+  globalThis.localStorage = {
+    getItem: (key) => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, value),
+  };
+
+  try {
+    assert.deepEqual(getAccountPresenceCredentials('ANA@example.com'), {
+      email: 'ana@example.com',
+      passwordVerifier: `pbkdf2$120000$sha256$${'a'.repeat(32)}$${'b'.repeat(64)}`,
+    });
+    assert.throws(
+      () => getAccountPresenceCredentials('missing@example.com'),
+      /Não foi possível identificar sua conta/,
     );
   } finally {
     if (previousLocalStorage === undefined) delete globalThis.localStorage;

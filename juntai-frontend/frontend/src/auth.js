@@ -153,6 +153,21 @@ export function listRegisteredAccounts() {
   }));
 }
 
+export function getAccountPresenceCredentials(email) {
+  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const account = readAccounts().find((candidate) => (
+    candidate.email.toLowerCase() === normalizedEmail
+  ));
+  if (!account) {
+    throw new Error('Não foi possível identificar sua conta para atualizar a presença.');
+  }
+
+  return {
+    email: account.email,
+    passwordVerifier: `pbkdf2$${passwordIterations}$sha256$${account.salt}$${account.passwordHash}`,
+  };
+}
+
 export function updateAccountDetails(currentEmail, { name, ra, email }) {
   const normalizedCurrentEmail = typeof currentEmail === 'string' ? currentEmail.trim().toLowerCase() : '';
   const normalizedName = typeof name === 'string' ? name.trim() : '';
