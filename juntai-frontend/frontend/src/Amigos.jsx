@@ -276,7 +276,8 @@ export default function Amigos({ user }) {
   const outgoingRequestIds = new Set(relevantRequests
     .filter((request) => request.fromId === currentAccountId)
     .map((request) => request.toId));
-  const suggestions = allAccounts
+  const suggestions = globalAccounts
+    .map((account) => ({ ...accountById.get(account.id), ...account }))
     .filter((account) => (
       account.id !== currentAccountId
       && account.email?.toLowerCase() !== currentAccount?.email?.toLowerCase()

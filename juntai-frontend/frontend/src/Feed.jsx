@@ -14,7 +14,12 @@ import { formatPublicationDate } from './feedDate';
 import { deleteFeedMedia, getFeedMedia, saveFeedMedia } from './feedMediaStorage';
 import Icon from './Icon';
 import { getMusicFile } from './musicStorage';
-import { publishGlobalNotification } from './accountApi';
+import {
+  createGlobalFeedPost,
+  deleteGlobalFeedPost,
+  getGlobalFeed,
+  publishGlobalNotification,
+} from './accountApi';
 
 const postsStorageKey = 'juntai:feed-posts';
 const communitiesStorageKey = 'juntai:communities';
@@ -546,6 +551,8 @@ export default function Feed({ user }) {
   const [audience, setAudience] = useState('friend');
   const [selectedCommunityId, setSelectedCommunityId] = useState(initialState.communities[0]?.id || '');
   const [posts, setPosts] = useState(initialState.posts);
+  const [globalPosts, setGlobalPosts] = useState([]);
+  const [globalFeedError, setGlobalFeedError] = useState('');
   const [registeredAccounts, setRegisteredAccounts] = useState(initialState.accounts);
   const [communities, setCommunities] = useState(initialState.communities);
   const [likedPosts, setLikedPosts] = useState({});
@@ -606,6 +613,74 @@ export default function Feed({ user }) {
       unsubscribeFriendships();
     };
   }, [user]);
+
+  useEffect(() => {
+    if (!user?.email) return undefined;
+    let isActive = true;
+
+    const refreshGlobalFeed = async (syncLocalPosts = false) => {
+      try {
+        const credentials = getAccountPresenceCredentials(user.email);
+        if (syncLocalPosts) {
+          const ownFriendPosts = initialState.posts.filter((post) => (
+            post.ownerId === ownerId
+            && post.sourceType === 'friend'
+          ));
+          for (const post of ownFriendPosts) {
+            const content = post.content.trim()
+              || (post.attachments?.some((attachment) => attachment.type === 'photo')
+                ? 'Compartilhou uma foto.'
+                : post.attachments?.some((attachment) => attachment.type === 'music')
+                  ? 'Compartilhou uma música.'
+                  : '');
+            if (!content && !post.mood) continue;
+            await createGlobalFeedPost(credentials, {
+              clientId: post.id,
+              content,
+              mood: post.mood || null,
+            });
+          }
+        }
+
+        const state = await getGlobalFeed(credentials);
+        if (!isActive) return;
+        setGlobalPosts(state.posts.map((post) => ({
+          ...post,
+          initials: getInitials(post.author),
+          avatar: '',
+        })));
+        setRegisteredAccounts((currentAccounts) => {
+          const accountsById = new Map(currentAccounts.map((account) => [account.id, account]));
+          state.posts.forEach((post) => {
+            if (!accountsById.has(post.ownerId)) {
+              accountsById.set(post.ownerId, {
+                id: post.ownerId,
+                name: post.author,
+                email: post.email,
+                ra: '',
+                profilePhoto: null,
+                legacyIds: [],
+              });
+            }
+          });
+          return [...accountsById.values()];
+        });
+        setGlobalFeedError('');
+      } catch (loadError) {
+        if (!isActive) return;
+        setGlobalFeedError(loadError instanceof Error
+          ? loadError.message
+          : 'Não foi possível carregar as publicações dos amigos.');
+      }
+    };
+
+    refreshGlobalFeed(true);
+    const refreshTimer = window.setInterval(() => refreshGlobalFeed(), 30_000);
+    return () => {
+      isActive = false;
+      window.clearInterval(refreshTimer);
+    };
+  }, [initialState.posts, ownerId, user?.email]);
 
   useEffect(() => {
     const clearAuthorFilter = () => setSelectedAuthorId(null);
@@ -679,6 +754,19 @@ export default function Feed({ user }) {
         await saveFeedMedia(id, file, ownerId);
         attachments.push({ id, type, name: file.name, mimeType: file.type || '' });
       }
+      if (audience === 'friend') {
+        const credentials = getAccountPresenceCredentials(user?.email);
+        const sharedPost = await createGlobalFeedPost(credentials, {
+          clientId: newPost.id,
+          content: content
+            || (photoFile ? 'Compartilhou uma foto.' : musicFile ? 'Compartilhou uma música.' : ''),
+          mood: selectedMood,
+        });
+        setGlobalPosts((currentPosts) => [
+          sharedPost,
+          ...currentPosts.filter((post) => post.id !== sharedPost.id),
+        ]);
+      }
       savePosts([newPost, ...posts]);
       setMessage('');
       setPhotoFile(null);
@@ -727,6 +815,11 @@ export default function Feed({ user }) {
     const updatedPosts = posts.filter((item) => item.id !== post.id);
 
     try {
+      if (post.sourceType === 'friend') {
+        const credentials = getAccountPresenceCredentials(user?.email);
+        await deleteGlobalFeedPost(credentials, post.id);
+        setGlobalPosts((currentPosts) => currentPosts.filter((item) => item.id !== post.id));
+      }
       savePosts(updatedPosts);
       setError('');
       const cleanupErrors = [];
@@ -748,7 +841,7 @@ export default function Feed({ user }) {
 
   const toggleLike = async (postId) => {
     const wasLiked = Boolean(likedPosts[postId]);
-    const post = posts.find((item) => item.id === postId);
+    const post = feedPosts.find((item) => item.id === postId);
     setLikedPosts((current) => ({ ...current, [postId]: !current[postId] }));
 
     if (wasLiked || !post?.ownerId || !user?.id) return;
@@ -775,7 +868,12 @@ export default function Feed({ user }) {
   };
 
   const accountById = new Map(registeredAccounts.map((account) => [account.id, account]));
-  const postsWithRegisteredAuthors = posts.map((post) => {
+  const mergedPostsById = new Map(globalPosts.map((post) => [post.id, post]));
+  posts.forEach((post) => {
+    if (!mergedPostsById.has(post.id)) mergedPostsById.set(post.id, post);
+  });
+  const feedPosts = [...mergedPostsById.values()];
+  const postsWithRegisteredAuthors = feedPosts.map((post) => {
     const authorAccount = accountById.get(post.ownerId)
       || registeredAccounts.find((account) => account.email.toLowerCase() === post.ownerId.toLowerCase());
     return authorAccount
@@ -1029,6 +1127,7 @@ export default function Feed({ user }) {
       />
 
       {error && <p className="feed-feedback error" role="alert">{error}</p>}
+      {globalFeedError && <p className="feed-feedback error" role="alert">{globalFeedError}</p>}
       {notice && <p className="feed-feedback success" role="status">{notice}</p>}
 
       {selectedAccount && (

@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   authenticateGlobalAccount,
   getGlobalNotifications,
+  getGlobalFeed,
   getGlobalMessageState,
   getGlobalSuggestedAccounts,
   getGlobalFriendState,
@@ -11,6 +12,8 @@ import {
   markAllGlobalNotificationsRead,
   registerGlobalAccount,
   publishGlobalNotification,
+  createGlobalFeedPost,
+  deleteGlobalFeedPost,
   sendGlobalDirectMessage,
   markGlobalConversationRead,
   sendGlobalFriendRequest,
@@ -134,6 +137,22 @@ test('global suggestions exclude legacy accounts by email and include online sta
   }
 });
 
+test('global suggestions reject non-numeric legacy account ids', async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    accounts: [{ id: 'legacy-account-1', name: 'Conta local' }],
+  }), { status: 200 });
+
+  try {
+    await assert.rejects(
+      getGlobalSuggestedAccounts('ana@example.com', 'https://api.example.com'),
+      /lista global de usuários retornada pelo servidor é inválida/,
+    );
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test('presence heartbeat sends the signed-in account verifier', async () => {
   const previousFetch = globalThis.fetch;
   let requestUrl = '';
@@ -233,6 +252,98 @@ test('friend state uses authenticated global requests and normalizes ids', async
   }
 });
 
+test('global feed loads only validated posts and normalizes display fields', async () => {
+  const previousFetch = globalThis.fetch;
+  let requestUrl = '';
+  globalThis.fetch = async (url) => {
+    requestUrl = url;
+    return new Response(JSON.stringify({
+      accountId: 7,
+      posts: [{
+        id: 'post-a',
+        ownerId: '8',
+        author: 'Will Derek',
+        email: 'will@example.com',
+        content: 'Olá!',
+        createdAt: '2026-12-13T10:00:00.000Z',
+        mood: null,
+        sourceType: 'friend',
+        sourceName: 'Amigos',
+      }],
+    }), { status: 200 });
+  };
+
+  try {
+    const state = await getGlobalFeed({
+      email: 'ana@example.com',
+      passwordVerifier: 'pbkdf2$120000$sha256$',
+    }, 'https://api.example.com');
+    assert.equal(requestUrl, 'https://api.example.com/api/feed/state');
+    assert.equal(state.accountId, '7');
+    assert.deepEqual(state.posts[0], {
+      id: 'post-a',
+      ownerId: '8',
+      author: 'Will Derek',
+      email: 'will@example.com',
+      content: 'Olá!',
+      createdAt: '2026-12-13T10:00:00.000Z',
+      mood: null,
+      sourceType: 'friend',
+      sourceName: 'Amigos',
+      likes: 0,
+      comments: 0,
+      attachments: [],
+    });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('global feed creates and deletes posts using account credentials', async () => {
+  const previousFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    requests.push({ url, body });
+    if (url.endsWith('/api/feed/posts')) {
+      return new Response(JSON.stringify({
+        post: {
+          id: body.clientId,
+          ownerId: '7',
+          author: 'Ana Silva',
+          email: body.email,
+          content: body.content,
+          createdAt: '2026-12-13T10:00:00.000Z',
+          mood: body.mood,
+          sourceType: 'friend',
+          sourceName: 'Amigos',
+        },
+      }), { status: 201 });
+    }
+    return new Response(JSON.stringify({ status: 'deleted' }), { status: 200 });
+  };
+
+  try {
+    const credentials = {
+      email: 'ana@example.com',
+      passwordVerifier: 'pbkdf2$120000$sha256$',
+    };
+    const post = await createGlobalFeedPost(credentials, {
+      clientId: 'post-a',
+      content: 'Olá!',
+      mood: null,
+    }, 'https://api.example.com');
+    await deleteGlobalFeedPost(credentials, post.id, 'https://api.example.com');
+    assert.equal(requests[0].url, 'https://api.example.com/api/feed/posts');
+    assert.equal(requests[0].body.email, credentials.email);
+    assert.equal(requests[0].body.content, 'Olá!');
+    assert.equal(requests[1].url, 'https://api.example.com/api/feed/posts/delete');
+    assert.equal(requests[1].body.clientId, 'post-a');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test('sending and reading friend requests use authenticated API endpoints', async () => {
   const previousFetch = globalThis.fetch;
   const requests = [];
@@ -254,6 +365,33 @@ test('sending and reading friend requests use authenticated API endpoints', asyn
     assert.equal(requests[0].body.recipientId, '8');
     assert.equal(requests[1].url, 'https://api.example.com/api/friend-requests/notifications/read');
     assert.equal(requests[1].body.notificationId, 'friend-request:21');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('friend request does not send invalid or out-of-range account ids', async () => {
+  const previousFetch = globalThis.fetch;
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    return new Response(JSON.stringify({ status: 'sent' }), { status: 200 });
+  };
+
+  try {
+    const credentials = {
+      email: 'ana@example.com',
+      passwordVerifier: 'pbkdf2$120000$sha256$',
+    };
+    await assert.rejects(
+      sendGlobalFriendRequest(credentials, 'legacy-account-1', 'https://api.example.com'),
+      /identificador do destinatário é inválido/,
+    );
+    await assert.rejects(
+      sendGlobalFriendRequest(credentials, 2147483648, 'https://api.example.com'),
+      /identificador do destinatário é inválido/,
+    );
+    assert.equal(fetchCalled, false);
   } finally {
     globalThis.fetch = previousFetch;
   }

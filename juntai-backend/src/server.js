@@ -69,6 +69,21 @@ async function initializeNotificationsTable() {
     `);
 }
 
+async function initializeFeedPostsTable() {
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS feed_posts (
+            author_id INT NOT NULL,
+            client_id VARCHAR(80) NOT NULL,
+            content VARCHAR(2000) NOT NULL DEFAULT '',
+            mood_emoji VARCHAR(16) NULL,
+            mood_label VARCHAR(50) NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (author_id, client_id),
+            KEY idx_feed_posts_created_at (created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+}
+
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -76,6 +91,7 @@ app.use('/api', require('./routes/userRoutes'));
 app.use('/api', require('./routes/friendRoutes'));
 app.use('/api', require('./routes/messageRoutes'));
 app.use('/api', require('./routes/notificationRoutes'));
+app.use('/api', require('./routes/feedRoutes'));
 
 app.get('/api/health', async (req, res) => {
     try {
@@ -93,6 +109,7 @@ async function startServer() {
         await initializeFriendRequestsTable();
         await initializeDirectMessagesTable();
         await initializeNotificationsTable();
+        await initializeFeedPostsTable();
         console.log('✅ Conectado ao TiDB.');
 
         const port = process.env.PORT || 3000;

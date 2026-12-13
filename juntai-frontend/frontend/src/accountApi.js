@@ -89,6 +89,10 @@ export async function getGlobalSuggestedAccounts(excludeAccount, baseUrl) {
   if (!Array.isArray(result.accounts) || result.accounts.some((account) => (
     !account
     || (typeof account.id !== 'string' && typeof account.id !== 'number')
+    || !/^\d+$/.test(String(account.id))
+    || !Number.isSafeInteger(Number(account.id))
+    || Number(account.id) < 1
+    || Number(account.id) > 2147483647
     || typeof account.name !== 'string'
     || (account.online !== undefined && typeof account.online !== 'boolean')
   ))) {
@@ -202,8 +206,110 @@ export async function getGlobalFriendState(credentials, baseUrl) {
   };
 }
 
+function isValidGlobalFeedPost(post) {
+  return post
+    && typeof post.id === 'string'
+    && /^[\w.:-]{1,80}$/.test(post.id)
+    && typeof post.ownerId === 'string'
+    && /^\d+$/.test(post.ownerId)
+    && typeof post.author === 'string'
+    && typeof post.email === 'string'
+    && typeof post.content === 'string'
+    && typeof post.createdAt === 'string'
+    && Number.isFinite(Date.parse(post.createdAt))
+    && post.sourceType === 'friend'
+    && post.sourceName === 'Amigos'
+    && (post.mood === null || (
+      post.mood
+      && typeof post.mood.emoji === 'string'
+      && typeof post.mood.label === 'string'
+    ));
+}
+
+function normalizeGlobalFeedPost(post) {
+  return {
+    ...post,
+    likes: 0,
+    comments: 0,
+    attachments: [],
+  };
+}
+
+export async function getGlobalFeed(credentials, baseUrl) {
+  const result = await requestJson('/api/feed/state', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(friendRequestCredentials(credentials)),
+  }, baseUrl);
+  if (
+    !result
+    || !/^\d+$/.test(String(result.accountId))
+    || !Array.isArray(result.posts)
+    || result.posts.some((post) => !isValidGlobalFeedPost(post))
+  ) {
+    throw new Error('O Feed global retornado pelo servidor é inválido.');
+  }
+  return {
+    accountId: String(result.accountId),
+    posts: result.posts.map(normalizeGlobalFeedPost),
+  };
+}
+
+export async function createGlobalFeedPost(credentials, { clientId, content, mood }, baseUrl) {
+  if (
+    typeof clientId !== 'string'
+    || !/^[\w.:-]{1,80}$/.test(clientId)
+    || typeof content !== 'string'
+    || content.trim().length > 2000
+    || (!content.trim() && !mood)
+    || (mood && (
+      typeof mood.emoji !== 'string'
+      || mood.emoji.length > 16
+      || typeof mood.label !== 'string'
+      || !mood.label.trim()
+      || mood.label.length > 50
+    ))
+  ) {
+    throw new Error('Os dados da publicação global são inválidos.');
+  }
+  const result = await requestJson('/api/feed/posts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...friendRequestCredentials(credentials),
+      clientId,
+      content,
+      mood: mood || null,
+    }),
+  }, baseUrl);
+  if (!result || !isValidGlobalFeedPost(result.post)) {
+    throw new Error('O servidor não confirmou a publicação no Feed.');
+  }
+  return normalizeGlobalFeedPost(result.post);
+}
+
+export async function deleteGlobalFeedPost(credentials, clientId, baseUrl) {
+  if (typeof clientId !== 'string' || !/^[\w.:-]{1,80}$/.test(clientId)) {
+    throw new Error('O identificador da publicação é inválido.');
+  }
+  return requestJson('/api/feed/posts/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...friendRequestCredentials(credentials),
+      clientId,
+    }),
+  }, baseUrl);
+}
+
 export async function sendGlobalFriendRequest(credentials, recipientId, baseUrl) {
-  if (!/^\d+$/.test(String(recipientId))) {
+  const numericRecipientId = Number(recipientId);
+  if (
+    !/^\d+$/.test(String(recipientId))
+    || !Number.isSafeInteger(numericRecipientId)
+    || numericRecipientId < 1
+    || numericRecipientId > 2147483647
+  ) {
     throw new Error('O identificador do destinatário é inválido.');
   }
   const result = await requestJson('/api/friend-requests', {
