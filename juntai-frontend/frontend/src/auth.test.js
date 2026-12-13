@@ -150,6 +150,7 @@ test('global login replaces a device-local verifier with the account verifier', 
     assert.equal(user.ra, '123');
     assert.equal(getAccountPresenceCredentials(user.email).salt, 'c'.repeat(32));
     assert.equal(listRegisteredAccounts()[0].id, '42');
+    assert.deepEqual(listRegisteredAccounts()[0].legacyIds, ['legacy-id']);
   } finally {
     if (previousLocalStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = previousLocalStorage;

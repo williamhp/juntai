@@ -27,6 +27,9 @@ function readAccounts() {
     || typeof account.email !== 'string'
     || typeof account.salt !== 'string'
     || typeof account.passwordHash !== 'string'
+    || (account.legacyIds !== undefined
+      && (!Array.isArray(account.legacyIds)
+        || account.legacyIds.some((legacyId) => typeof legacyId !== 'string' || !legacyId)))
     || (account.profilePhoto !== undefined
       && account.profilePhoto !== null
       && (typeof account.profilePhoto !== 'string'
@@ -194,6 +197,10 @@ export async function authenticateAccount(identifier, password, apiBaseUrl) {
     email: globalAccount.email,
     salt: globalAccount.salt,
     passwordHash: globalAccount.passwordHash,
+    legacyIds: [...new Set([
+      ...(existingAccount?.legacyIds || []),
+      ...(existingAccount?.id && existingAccount.id !== globalAccount.id ? [existingAccount.id] : []),
+    ])],
     profilePhoto: existingAccount?.profilePhoto || null,
   };
   const updatedAccounts = existingAccount
@@ -221,12 +228,13 @@ export async function authenticateAccount(identifier, password, apiBaseUrl) {
 }
 
 export function listRegisteredAccounts() {
-  return readAccounts().map(({ id, name, ra, email, profilePhoto }) => ({
+  return readAccounts().map(({ id, name, ra, email, profilePhoto, legacyIds }) => ({
     id,
     name,
     ra,
     email,
     profilePhoto: profilePhoto || null,
+    legacyIds: legacyIds || [],
   }));
 }
 

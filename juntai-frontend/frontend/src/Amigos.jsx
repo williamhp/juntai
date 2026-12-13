@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getAccountPresenceCredentials, listRegisteredAccounts } from './auth';
 import {
@@ -34,9 +34,19 @@ function getPerson(account, index) {
 function readFriendsPageState(user) {
   try {
     const accounts = listRegisteredAccounts();
-    const currentAccount = accounts.find((account) => (
+    const storedCurrentAccount = accounts.find((account) => (
       account.id === user?.id || account.email.toLowerCase() === user?.email?.toLowerCase()
     ));
+    const legacyDataOwner = localStorage.getItem('juntai:legacy-data-owner');
+    const currentAccount = storedCurrentAccount
+      && accounts.length === 1
+      && legacyDataOwner
+      && legacyDataOwner !== storedCurrentAccount.id
+      ? {
+        ...storedCurrentAccount,
+        legacyIds: [...new Set([...(storedCurrentAccount.legacyIds || []), legacyDataOwner])],
+      }
+      : storedCurrentAccount;
     const localFriendState = readFriendState();
     const legacyFriendships = localFriendState.friendships;
     const legacyRequests = localFriendState.requests;
@@ -107,6 +117,10 @@ export default function Amigos({ user }) {
   } = pageState;
 
   const currentAccountId = pageState.accountId || currentAccount?.id;
+  const currentAccountIds = useMemo(() => new Set([
+    currentAccount?.id,
+    ...(currentAccount?.legacyIds || []),
+  ].filter(Boolean)), [currentAccount?.id, currentAccount?.legacyIds]);
 
   useEffect(() => {
     if (!currentAccount?.email) return undefined;
@@ -173,7 +187,7 @@ export default function Amigos({ user }) {
     if (!currentAccount?.email || !currentAccount?.id || !globalAccounts.length) return undefined;
     const pendingLegacyRequests = legacyRequests.filter((request) => (
       request.status === 'pending'
-      && request.fromId === currentAccount.id
+      && currentAccountIds.has(request.fromId)
       && /^\d+$/.test(request.toId)
       && globalAccounts.some((account) => account.id === request.toId)
       && !migratedLegacyRequestIds.current.has(request.id)
@@ -221,7 +235,7 @@ export default function Amigos({ user }) {
     return () => {
       isActive = false;
     };
-  }, [currentAccount?.email, currentAccount?.id, globalAccounts, legacyRequests]);
+  }, [currentAccount?.email, currentAccount?.id, currentAccountIds, globalAccounts, legacyRequests]);
 
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   if (currentAccount && pageState.accountId) {
@@ -236,8 +250,8 @@ export default function Amigos({ user }) {
   const allAccounts = [...allAccountsById.values()];
   const friendIds = new Set([
     ...legacyFriendships
-      .filter((friendship) => friendship.members.includes(currentAccount?.id))
-      .map((friendship) => friendship.members.find((memberId) => memberId !== currentAccount?.id)),
+      .filter((friendship) => friendship.members.some((memberId) => currentAccountIds.has(memberId)))
+      .map((friendship) => friendship.members.find((memberId) => !currentAccountIds.has(memberId))),
     ...(
     friendState.friendships
       .filter((friendship) => friendship.members.includes(currentAccountId))
