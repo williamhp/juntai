@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  authenticateGlobalAccount,
   getGlobalSuggestedAccounts,
+  getGlobalFriendState,
+  markGlobalFriendNotificationRead,
   registerGlobalAccount,
+  sendGlobalFriendRequest,
   updateGlobalUserPresence,
 } from './accountApi.js';
 
@@ -28,6 +32,41 @@ test('global registration sends the password verifier over the API and normalize
     assert.equal(requestBody.email, 'ana@example.com');
     assert.equal(requestBody.passwordHash, 'b'.repeat(64));
     assert.deepEqual(account, { id: '42', name: 'Ana Silva' });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('global authentication sends the login credentials and returns the canonical account verifier', async () => {
+  const previousFetch = globalThis.fetch;
+  let requestUrl = '';
+  let requestBody;
+  globalThis.fetch = async (url, options) => {
+    requestUrl = url;
+    requestBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({
+      account: {
+        id: 42,
+        name: 'Ana Silva',
+        email: 'ana@example.com',
+        salt: 'a'.repeat(32),
+        passwordHash: 'b'.repeat(64),
+      },
+    }), { status: 200 });
+  };
+
+  try {
+    const account = await authenticateGlobalAccount('ana@example.com', 'strong-password', 'https://api.example.com');
+
+    assert.equal(requestUrl, 'https://api.example.com/api/users/authenticate');
+    assert.deepEqual(requestBody, { email: 'ana@example.com', password: 'strong-password' });
+    assert.deepEqual(account, {
+      id: '42',
+      name: 'Ana Silva',
+      email: 'ana@example.com',
+      salt: 'a'.repeat(32),
+      passwordHash: 'b'.repeat(64),
+    });
   } finally {
     globalThis.fetch = previousFetch;
   }
@@ -144,6 +183,70 @@ test('presence heartbeat registers a local-only account without sending its pass
     ]);
     assert.equal(registrationBody.password, undefined);
     assert.equal(registrationBody.passwordHash, 'b'.repeat(64));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('friend state uses authenticated global requests and normalizes ids', async () => {
+  const previousFetch = globalThis.fetch;
+  let requestUrl = '';
+  let requestBody;
+  globalThis.fetch = async (url, options) => {
+    requestUrl = url;
+    requestBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({
+      accountId: 7,
+      requests: [{
+        id: '21',
+        fromId: '8',
+        toId: '7',
+        status: 'pending',
+        createdAt: '2026-12-13T10:00:00.000Z',
+        updatedAt: '2026-12-13T10:00:00.000Z',
+      }],
+      friendships: [{ members: ['7', '9'], createdAt: '2026-12-12T10:00:00.000Z' }],
+      notifications: [],
+    }), { status: 200 });
+  };
+
+  try {
+    const state = await getGlobalFriendState({
+      email: 'ana@example.com',
+      passwordVerifier: 'pbkdf2$120000$sha256$',
+    }, 'https://api.example.com');
+
+    assert.equal(requestUrl, 'https://api.example.com/api/friend-requests/state');
+    assert.equal(requestBody.email, 'ana@example.com');
+    assert.equal(state.accountId, '7');
+    assert.equal(state.requests[0].fromId, '8');
+    assert.deepEqual(state.friendships[0].members, ['7', '9']);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('sending and reading friend requests use authenticated API endpoints', async () => {
+  const previousFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ status: 'sent' }), { status: 200 });
+  };
+
+  try {
+    const credentials = {
+      email: 'ana@example.com',
+      passwordVerifier: 'pbkdf2$120000$sha256$',
+    };
+    const result = await sendGlobalFriendRequest(credentials, 8, 'https://api.example.com');
+    await markGlobalFriendNotificationRead(credentials, 'friend-request:21', 'https://api.example.com');
+
+    assert.deepEqual(result, { status: 'sent' });
+    assert.equal(requests[0].url, 'https://api.example.com/api/friend-requests');
+    assert.equal(requests[0].body.recipientId, '8');
+    assert.equal(requests[1].url, 'https://api.example.com/api/friend-requests/notifications/read');
+    assert.equal(requests[1].body.notificationId, 'friend-request:21');
   } finally {
     globalThis.fetch = previousFetch;
   }

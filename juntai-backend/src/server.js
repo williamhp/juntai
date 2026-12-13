@@ -13,10 +13,32 @@ async function initializePresenceTable() {
     `);
 }
 
+async function initializeFriendRequestsTable() {
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS friend_requests (
+            id INT NOT NULL AUTO_INCREMENT,
+            user_low INT NOT NULL,
+            user_high INT NOT NULL,
+            sender_id INT NOT NULL,
+            recipient_id INT NOT NULL,
+            status ENUM('pending', 'accepted', 'declined') NOT NULL DEFAULT 'pending',
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            recipient_read_at TIMESTAMP NULL DEFAULT NULL,
+            sender_read_at TIMESTAMP NULL DEFAULT NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_friend_requests_pair (user_low, user_high),
+            KEY idx_friend_requests_recipient (recipient_id, status),
+            KEY idx_friend_requests_sender (sender_id, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+}
+
 const app = express();
 app.use(cors());
 app.use(express.json());
 app.use('/api', require('./routes/userRoutes'));
+app.use('/api', require('./routes/friendRoutes'));
 
 app.get('/api/health', async (req, res) => {
     try {
@@ -31,6 +53,7 @@ async function startServer() {
     try {
         await db.query('SELECT 1');
         await initializePresenceTable();
+        await initializeFriendRequestsTable();
         console.log('✅ Conectado ao TiDB.');
 
         const port = process.env.PORT || 3000;

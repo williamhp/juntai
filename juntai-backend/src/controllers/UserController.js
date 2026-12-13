@@ -77,6 +77,30 @@ const UserController = {
         }
     },
 
+    autenticarUsuario: async (req, res) => {
+        const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const password = typeof req.body?.password === 'string' ? req.body.password : '';
+        if (
+            email.length > 150
+            || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+            || !password
+            || password.length > 1024
+        ) {
+            return res.status(400).json({ erro: 'Informe um e-mail e uma senha válidos.' });
+        }
+
+        try {
+            const account = await UserModel.authenticateUser(email, password);
+            if (!account) {
+                return res.status(401).json({ erro: 'E-mail ou senha inválidos.' });
+            }
+            return res.status(200).json({ account });
+        } catch (error) {
+            console.error('Não foi possível autenticar a conta:', error.message);
+            return res.status(500).json({ erro: 'Não foi possível autenticar a conta.' });
+        }
+    },
+
     atualizarPresenca: async (req, res) => {
         const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
         const passwordVerifier = typeof req.body?.passwordVerifier === 'string'

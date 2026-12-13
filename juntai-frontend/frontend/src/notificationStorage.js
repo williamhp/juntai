@@ -1,4 +1,10 @@
 import { useEffect, useState } from 'react';
+import { getAccountPresenceCredentials } from './auth.js';
+import {
+  getGlobalFriendState,
+  markAllGlobalFriendNotificationsRead,
+  markGlobalFriendNotificationRead,
+} from './accountApi.js';
 
 const notificationsStorageKey = 'juntai:notifications';
 const notificationsChangedEvent = 'juntai:notifications-changed';
@@ -94,18 +100,23 @@ export function createNotifications({ recipientIds, actorId, actorName, type, ti
   return additions;
 }
 
-export function markNotificationRead(notificationId, accountId) {
+export async function markNotificationRead(notificationId, accountId, email) {
   const notifications = readAllNotifications();
   const target = notifications.find((item) => item.id === notificationId && item.recipientId === accountId);
-  if (!target || target.readAt) return;
-
-  const updatedNotifications = notifications.map((item) => (
-    item.id === notificationId ? { ...item, readAt: new Date().toISOString() } : item
-  ));
-  saveNotifications(updatedNotifications);
+  if (target && !target.readAt) {
+    const updatedNotifications = notifications.map((item) => (
+      item.id === notificationId ? { ...item, readAt: new Date().toISOString() } : item
+    ));
+    saveNotifications(updatedNotifications);
+  }
+  if (notificationId.startsWith('friend-request:') || notificationId.startsWith('friend-accepted:')) {
+    const credentials = getAccountPresenceCredentials(email);
+    await markGlobalFriendNotificationRead(credentials, notificationId);
+    window.dispatchEvent(new Event(notificationsChangedEvent));
+  }
 }
 
-export function markAllNotificationsRead(accountId) {
+export async function markAllNotificationsRead(accountId, email) {
   if (!accountId) return;
   const notifications = readAllNotifications();
   const readAt = new Date().toISOString();
@@ -116,42 +127,67 @@ export function markAllNotificationsRead(accountId) {
     return { ...item, readAt };
   });
   if (changed) saveNotifications(updatedNotifications);
+  if (email) {
+    const credentials = getAccountPresenceCredentials(email);
+    await markAllGlobalFriendNotificationsRead(credentials);
+    window.dispatchEvent(new Event(notificationsChangedEvent));
+  }
 }
 
-export function useNotifications(accountId) {
+export function useNotifications(accountId, email) {
   const [notificationState, setNotificationState] = useState(() => {
     try {
-      return { items: getNotifications(accountId), error: '' };
+      return { items: getNotifications(accountId), remoteItems: [], error: '' };
     } catch (error) {
       return {
         items: [],
+        remoteItems: [],
         error: error instanceof Error ? error.message : 'Não foi possível carregar as notificações.',
       };
     }
   });
 
   useEffect(() => {
-    const refresh = () => {
+    let isActive = true;
+    const refresh = async () => {
+      let items = [];
+      let remoteItems = [];
+      let errorMessage = '';
       try {
-        setNotificationState({ items: getNotifications(accountId), error: '' });
+        items = getNotifications(accountId);
       } catch (error) {
-        setNotificationState({
-          items: [],
-          error: error instanceof Error ? error.message : 'Não foi possível atualizar as notificações.',
-        });
+        errorMessage = error instanceof Error ? error.message : 'Não foi possível atualizar as notificações.';
       }
+      if (email) {
+        try {
+          const credentials = getAccountPresenceCredentials(email);
+          const globalState = await getGlobalFriendState(credentials);
+          remoteItems = globalState.notifications;
+        } catch (error) {
+          errorMessage = error instanceof Error
+            ? error.message
+            : 'Não foi possível carregar as notificações globais.';
+        }
+      }
+      if (isActive) setNotificationState({ items, remoteItems, error: errorMessage });
     };
     window.addEventListener(notificationsChangedEvent, refresh);
     window.addEventListener('storage', refresh);
+    refresh();
+    const refreshTimer = window.setInterval(refresh, 15_000);
     return () => {
+      isActive = false;
+      window.clearInterval(refreshTimer);
       window.removeEventListener(notificationsChangedEvent, refresh);
       window.removeEventListener('storage', refresh);
     };
-  }, [accountId]);
+  }, [accountId, email]);
 
   return {
-    notifications: notificationState.items,
+    notifications: [...notificationState.items, ...notificationState.remoteItems]
+      .sort((first, second) => second.createdAt.localeCompare(first.createdAt)),
     error: notificationState.error,
-    unreadCount: notificationState.items.filter((item) => !item.readAt).length,
+    unreadCount: [...notificationState.items, ...notificationState.remoteItems]
+      .filter((item) => !item.readAt).length,
   };
 }

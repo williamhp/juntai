@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   getAccountPresenceCredentials,
   listRegisteredAccounts,
+  authenticateAccount,
   registerAccount,
   updateAccountDetails,
   updateAccountPhoto,
@@ -65,6 +66,90 @@ test('failed global registration does not create a browser-only account', async 
       password: 'strong-password',
     }, 'https://api.example.com'), /Não foi possível conectar ao servidor de contas/);
     assert.equal(values.has('juntai:accounts'), false);
+  } finally {
+    if (previousLocalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousLocalStorage;
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('global account login synchronizes credentials on a new device', async () => {
+  const previousLocalStorage = globalThis.localStorage;
+  const previousFetch = globalThis.fetch;
+  const values = new Map();
+  const expectApiUrl = 'https://api.example.com/api/users/authenticate';
+  let requestUrl = '';
+  let requestBody;
+  globalThis.localStorage = {
+    getItem: (key) => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  globalThis.fetch = async (url, options) => {
+    requestUrl = url;
+    requestBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({
+      account: {
+        id: '42',
+        name: 'Ana Silva',
+        email: 'ana@example.com',
+        salt: 'c'.repeat(32),
+        passwordHash: 'd'.repeat(64),
+      },
+    }), { status: 200 });
+  };
+
+  try {
+    const user = await authenticateAccount('ana@example.com', 'strong-password', 'https://api.example.com');
+
+    assert.equal(requestUrl, expectApiUrl);
+    assert.deepEqual(requestBody, {
+      email: 'ana@example.com',
+      password: 'strong-password',
+    });
+    assert.equal(user.id, '42');
+    assert.equal(user.email, 'ana@example.com');
+    assert.equal(listRegisteredAccounts()[0].id, '42');
+    assert.equal(getAccountPresenceCredentials(user.email).salt, 'c'.repeat(32));
+  } finally {
+    if (previousLocalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousLocalStorage;
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('global login replaces a device-local verifier with the account verifier', async () => {
+  const previousLocalStorage = globalThis.localStorage;
+  const previousFetch = globalThis.fetch;
+  const existingAccount = {
+    id: 'legacy-id',
+    name: 'Ana Silva',
+    ra: '123',
+    email: 'ana@example.com',
+    salt: 'a'.repeat(32),
+    passwordHash: 'b'.repeat(64),
+  };
+  const values = new Map([['juntai:accounts', JSON.stringify([existingAccount])]]);
+  globalThis.localStorage = {
+    getItem: (key) => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    account: {
+      id: '42',
+      name: 'Ana Silva',
+      email: 'ana@example.com',
+      salt: 'c'.repeat(32),
+      passwordHash: 'd'.repeat(64),
+    },
+  }), { status: 200 });
+
+  try {
+    const user = await authenticateAccount('ana@example.com', 'strong-password', 'https://api.example.com');
+
+    assert.equal(user.id, '42');
+    assert.equal(user.ra, '123');
+    assert.equal(getAccountPresenceCredentials(user.email).salt, 'c'.repeat(32));
+    assert.equal(listRegisteredAccounts()[0].id, '42');
   } finally {
     if (previousLocalStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = previousLocalStorage;

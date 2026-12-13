@@ -1,4 +1,4 @@
-import { registerGlobalAccount } from './accountApi.js';
+import { authenticateGlobalAccount, registerGlobalAccount } from './accountApi.js';
 
 const accountsStorageKey = 'juntai:accounts';
 const legacyDataOwnerStorageKey = 'juntai:legacy-data-owner';
@@ -122,24 +122,101 @@ export async function registerAccount({ name, ra, email, password }, apiBaseUrl)
   return { id: account.id, name: account.name, ra: account.ra, email: account.email };
 }
 
-export async function authenticateAccount(identifier, password) {
+export async function authenticateAccount(identifier, password, apiBaseUrl) {
   const normalizedIdentifier = identifier.trim().toLowerCase();
-  const account = readAccounts().find((candidate) => (
+  const accounts = readAccounts();
+  const account = accounts.find((candidate) => (
     candidate.email.toLowerCase() === normalizedIdentifier
     || candidate.ra.toLowerCase() === normalizedIdentifier
   ));
 
-  if (!account || !password) return null;
+  if (!password) return null;
 
-  const passwordHash = await hashPassword(password, account.salt);
-  if (passwordHash !== account.passwordHash) return null;
+  const localPasswordMatches = account
+    ? await hashPassword(password, account.salt) === account.passwordHash
+    : false;
+  const email = account?.email || normalizedIdentifier;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return localPasswordMatches ? {
+      id: account.id,
+      name: account.name,
+      ra: account.ra,
+      email: account.email,
+      profilePhoto: account.profilePhoto || null,
+    } : null;
+  }
+
+  let globalAccount;
+  try {
+    globalAccount = await authenticateGlobalAccount(email, password, apiBaseUrl);
+  } catch (authenticationError) {
+    if (authenticationError.status === 401) {
+      if (!account || !localPasswordMatches) return null;
+      try {
+        const registeredAccount = await registerGlobalAccount({
+          name: account.name,
+          email: account.email,
+          salt: account.salt,
+          passwordHash: account.passwordHash,
+        }, apiBaseUrl);
+        globalAccount = {
+          ...registeredAccount,
+          email: account.email,
+          salt: account.salt,
+          passwordHash: account.passwordHash,
+        };
+      } catch (registrationError) {
+        if (registrationError.status === 409) return null;
+        throw registrationError;
+      }
+    } else if (localPasswordMatches) {
+      return {
+        id: account.id,
+        name: account.name,
+        ra: account.ra,
+        email: account.email,
+        profilePhoto: account.profilePhoto || null,
+      };
+    } else {
+      throw authenticationError;
+    }
+  }
+
+  const latestAccounts = readAccounts();
+  const existingAccount = latestAccounts.find((candidate) => (
+    candidate.email.toLowerCase() === globalAccount.email.toLowerCase()
+  ));
+  const synchronizedAccount = {
+    ...(existingAccount || {}),
+    id: globalAccount.id,
+    name: globalAccount.name,
+    ra: existingAccount?.ra || '',
+    email: globalAccount.email,
+    salt: globalAccount.salt,
+    passwordHash: globalAccount.passwordHash,
+    profilePhoto: existingAccount?.profilePhoto || null,
+  };
+  const updatedAccounts = existingAccount
+    ? latestAccounts.map((candidate) => (
+      candidate === existingAccount ? synchronizedAccount : candidate
+    ))
+    : [...latestAccounts, synchronizedAccount];
+
+  if (localStorage.getItem(legacyDataOwnerStorageKey) === null) {
+    const firstAccount = latestAccounts[0] || synchronizedAccount;
+    localStorage.setItem(
+      legacyDataOwnerStorageKey,
+      firstAccount.id || firstAccount.email.toLowerCase(),
+    );
+  }
+  localStorage.setItem(accountsStorageKey, JSON.stringify(updatedAccounts));
 
   return {
-    id: account.id,
-    name: account.name,
-    ra: account.ra,
-    email: account.email,
-    profilePhoto: account.profilePhoto || null,
+    id: synchronizedAccount.id,
+    name: synchronizedAccount.name,
+    ra: synchronizedAccount.ra,
+    email: synchronizedAccount.email,
+    profilePhoto: synchronizedAccount.profilePhoto,
   };
 }
 

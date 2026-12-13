@@ -46,6 +46,33 @@ export async function registerGlobalAccount({ name, email, salt, passwordHash },
   };
 }
 
+export async function authenticateGlobalAccount(email, password, baseUrl) {
+  const result = await requestJson('/api/users/authenticate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  }, baseUrl);
+
+  if (
+    !result.account
+    || (typeof result.account.id !== 'string' && typeof result.account.id !== 'number')
+    || typeof result.account.name !== 'string'
+    || typeof result.account.email !== 'string'
+    || !/^[a-f\d]{32}$/i.test(result.account.salt)
+    || !/^[a-f\d]{64}$/i.test(result.account.passwordHash)
+  ) {
+    throw new Error('O servidor não retornou os dados da conta global.');
+  }
+
+  return {
+    id: String(result.account.id),
+    name: result.account.name,
+    email: result.account.email,
+    salt: result.account.salt,
+    passwordHash: result.account.passwordHash,
+  };
+}
+
 export async function getGlobalSuggestedAccounts(excludeAccount, baseUrl) {
   const exclusionParameter = typeof excludeAccount === 'string'
     && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(excludeAccount)
@@ -98,4 +125,127 @@ export async function updateGlobalUserPresence(credentials, baseUrl) {
     }, baseUrl);
     return updatePresence();
   }
+}
+
+function friendRequestCredentials(credentials) {
+  if (!credentials?.email || !credentials?.passwordVerifier) {
+    throw new Error('Não foi possível identificar sua conta para acessar as amizades.');
+  }
+  return {
+    email: credentials.email,
+    passwordVerifier: credentials.passwordVerifier,
+  };
+}
+
+function isValidFriendState(result) {
+  return result
+    && (typeof result.accountId === 'string' || typeof result.accountId === 'number')
+    && Array.isArray(result.requests)
+    && result.requests.every((request) => (
+      request
+      && typeof request.id === 'string'
+      && typeof request.fromId === 'string'
+      && typeof request.toId === 'string'
+      && ['pending'].includes(request.status)
+      && typeof request.createdAt === 'string'
+      && typeof request.updatedAt === 'string'
+    ))
+    && Array.isArray(result.friendships)
+    && result.friendships.every((friendship) => (
+      friendship
+      && Array.isArray(friendship.members)
+      && friendship.members.length === 2
+      && friendship.members.every((id) => typeof id === 'string')
+      && typeof friendship.createdAt === 'string'
+    ))
+    && Array.isArray(result.notifications)
+    && result.notifications.every((notification) => (
+      notification
+      && typeof notification.id === 'string'
+      && typeof notification.recipientId === 'string'
+      && typeof notification.actorId === 'string'
+      && typeof notification.actorName === 'string'
+      && notification.type === 'friend'
+      && typeof notification.title === 'string'
+      && typeof notification.message === 'string'
+      && typeof notification.path === 'string'
+      && typeof notification.createdAt === 'string'
+      && typeof notification.time === 'string'
+      && (notification.readAt === null || typeof notification.readAt === 'string')
+    ));
+}
+
+export async function getGlobalFriendState(credentials, baseUrl) {
+  const result = await requestJson('/api/friend-requests/state', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(friendRequestCredentials(credentials)),
+  }, baseUrl);
+
+  if (!isValidFriendState(result)) {
+    throw new Error('O estado global das amizades retornado pelo servidor é inválido.');
+  }
+
+  return {
+    ...result,
+    accountId: String(result.accountId),
+    requests: result.requests.map((request) => ({
+      ...request,
+      id: String(request.id),
+      fromId: String(request.fromId),
+      toId: String(request.toId),
+    })),
+    friendships: result.friendships.map((friendship) => ({
+      ...friendship,
+      members: friendship.members.map(String),
+    })),
+  };
+}
+
+export async function sendGlobalFriendRequest(credentials, recipientId, baseUrl) {
+  if (!/^\d+$/.test(String(recipientId))) {
+    throw new Error('O identificador do destinatário é inválido.');
+  }
+  const result = await requestJson('/api/friend-requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...friendRequestCredentials(credentials),
+      recipientId: String(recipientId),
+    }),
+  }, baseUrl);
+  if (!['sent', 'incoming', 'friends'].includes(result.status)) {
+    throw new Error('O servidor retornou um estado de solicitação inválido.');
+  }
+  return result;
+}
+
+export async function respondToGlobalFriendRequest(credentials, requestId, action, baseUrl) {
+  if (!/^\d+$/.test(String(requestId)) || !['accept', 'decline'].includes(action)) {
+    throw new Error('A solicitação de amizade selecionada é inválida.');
+  }
+  return requestJson(`/api/friend-requests/${encodeURIComponent(requestId)}/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(friendRequestCredentials(credentials)),
+  }, baseUrl);
+}
+
+export async function markGlobalFriendNotificationRead(credentials, notificationId, baseUrl) {
+  return requestJson('/api/friend-requests/notifications/read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...friendRequestCredentials(credentials),
+      notificationId,
+    }),
+  }, baseUrl);
+}
+
+export async function markAllGlobalFriendNotificationsRead(credentials, baseUrl) {
+  return requestJson('/api/friend-requests/notifications/read-all', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(friendRequestCredentials(credentials)),
+  }, baseUrl);
 }

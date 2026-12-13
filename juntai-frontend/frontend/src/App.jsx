@@ -95,7 +95,7 @@ function Header({ user, onLogout, isMobileMenuOpen, onToggleMobileMenu }) {
   const [notificationActionError, setNotificationActionError] = useState('');
   const accountMenuRef = useRef(null);
   const notificationMenuRef = useRef(null);
-  const { notifications, unreadCount, error: notificationError } = useNotifications(user?.id);
+  const { notifications, unreadCount, error: notificationError } = useNotifications(user?.id, user?.email);
 
   useEffect(() => {
     if (!isAccountMenuOpen) return undefined;
@@ -133,18 +133,18 @@ function Header({ user, onLogout, isMobileMenuOpen, onToggleMobileMenu }) {
     };
   }, [isNotificationsOpen]);
 
-  const handleMarkAllNotificationsRead = () => {
+  const handleMarkAllNotificationsRead = async () => {
     try {
-      markAllNotificationsRead(user?.id);
+      await markAllNotificationsRead(user?.id, user?.email);
       setNotificationActionError('');
     } catch (error) {
       setNotificationActionError(error instanceof Error ? error.message : 'Não foi possível marcar as notificações como lidas.');
     }
   };
 
-  const handleOpenNotification = (notification) => {
+  const handleOpenNotification = async (notification) => {
     try {
-      markNotificationRead(notification.id, user?.id);
+      await markNotificationRead(notification.id, user?.id, user?.email);
       setNotificationActionError('');
       setIsNotificationsOpen(false);
     } catch (error) {

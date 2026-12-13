@@ -1,20 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { listRegisteredAccounts } from './auth';
-import { getGlobalSuggestedAccounts } from './accountApi';
+import { getAccountPresenceCredentials, listRegisteredAccounts } from './auth';
+import {
+  getGlobalFriendState,
+  getGlobalSuggestedAccounts,
+  respondToGlobalFriendRequest,
+  sendGlobalFriendRequest,
+} from './accountApi';
 import FavoriteToggle from './FavoriteToggle';
 import Icon from './Icon';
 import { useFavorites } from './favoriteStorage';
-import {
-  acceptFriendRequest,
-  declineFriendRequest,
-  readFriendState,
-  sendFriendRequest,
-  subscribeToFriendState,
-} from './friendStorage';
-import { createNotifications } from './notificationStorage';
+import { readFriendState } from './friendStorage';
 
 const avatarColors = ['rose', 'green', 'blue', 'violet', 'orange'];
+const emptyFriendState = { friendships: [], requests: [] };
 
 function getInitials(name = '') {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -38,11 +37,17 @@ function readFriendsPageState(user) {
     const currentAccount = accounts.find((account) => (
       account.id === user?.id || account.email.toLowerCase() === user?.email?.toLowerCase()
     ));
+    const localFriendState = readFriendState();
+    const legacyFriendships = localFriendState.friendships;
+    const legacyRequests = localFriendState.requests;
     if (!currentAccount) {
       return {
         accounts: [],
         currentAccount: null,
-        friendState: { friendships: [], requests: [] },
+        accountId: null,
+        legacyFriendships,
+        legacyRequests,
+        friendState: emptyFriendState,
         error: 'Não foi possível identificar sua conta para carregar seus amigos.',
       };
     }
@@ -50,14 +55,20 @@ function readFriendsPageState(user) {
     return {
       accounts,
       currentAccount,
-      friendState: readFriendState(),
+      accountId: null,
+      legacyFriendships,
+      legacyRequests,
+      friendState: emptyFriendState,
       error: '',
     };
   } catch (loadError) {
     return {
       accounts: [],
       currentAccount: null,
-      friendState: { friendships: [], requests: [] },
+      accountId: null,
+      legacyFriendships: [],
+      legacyRequests: [],
+      friendState: emptyFriendState,
       error: loadError instanceof Error ? loadError.message : 'Não foi possível carregar os amigos.',
     };
   }
@@ -79,8 +90,7 @@ function NetworkAvatar({ person }) {
 
 export default function Amigos({ user }) {
   const searchRef = useRef(null);
-  const userId = user?.id;
-  const userEmail = user?.email;
+  const migratedLegacyRequestIds = useRef(new Set());
   const [pageState, setPageState] = useState(() => readFriendsPageState(user));
   const [globalAccounts, setGlobalAccounts] = useState([]);
   const [globalAccountsError, setGlobalAccountsError] = useState('');
@@ -88,12 +98,51 @@ export default function Amigos({ user }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const { favorites, error: favoriteError, toggleFavorite } = useFavorites();
-  const { accounts, currentAccount, friendState } = pageState;
+  const {
+    accounts,
+    currentAccount,
+    friendState,
+    legacyFriendships,
+    legacyRequests,
+  } = pageState;
+
+  const currentAccountId = pageState.accountId || currentAccount?.id;
 
   useEffect(() => {
-    const refresh = () => setPageState(readFriendsPageState({ id: userId, email: userEmail }));
-    return subscribeToFriendState(refresh);
-  }, [userId, userEmail]);
+    if (!currentAccount?.email) return undefined;
+    let isActive = true;
+    const refreshFriendState = async () => {
+      try {
+        const credentials = getAccountPresenceCredentials(currentAccount.email);
+        const globalState = await getGlobalFriendState(credentials);
+        if (!isActive) return;
+        setPageState((previous) => ({
+          ...previous,
+          accountId: globalState.accountId,
+          friendState: {
+            friendships: globalState.friendships,
+            requests: globalState.requests,
+          },
+          error: '',
+        }));
+      } catch (loadError) {
+        if (!isActive) return;
+        setPageState((previous) => ({
+          ...previous,
+          error: loadError instanceof Error
+            ? loadError.message
+            : 'Não foi possível carregar as solicitações de amizade.',
+        }));
+      }
+    };
+
+    refreshFriendState();
+    const refreshTimer = window.setInterval(refreshFriendState, 30_000);
+    return () => {
+      isActive = false;
+      window.clearInterval(refreshTimer);
+    };
+  }, [currentAccount?.email]);
 
   useEffect(() => {
     if (!currentAccount?.id) return undefined;
@@ -120,7 +169,64 @@ export default function Amigos({ user }) {
     };
   }, [currentAccount?.email, currentAccount?.id]);
 
+  useEffect(() => {
+    if (!currentAccount?.email || !currentAccount?.id || !globalAccounts.length) return undefined;
+    const pendingLegacyRequests = legacyRequests.filter((request) => (
+      request.status === 'pending'
+      && request.fromId === currentAccount.id
+      && /^\d+$/.test(request.toId)
+      && globalAccounts.some((account) => account.id === request.toId)
+      && !migratedLegacyRequestIds.current.has(request.id)
+    ));
+    if (!pendingLegacyRequests.length) return undefined;
+
+    let isActive = true;
+    const migrateLegacyRequests = async () => {
+      try {
+        const credentials = getAccountPresenceCredentials(currentAccount.email);
+        for (const request of pendingLegacyRequests) {
+          if (migratedLegacyRequestIds.current.has(request.id)) continue;
+          migratedLegacyRequestIds.current.add(request.id);
+          try {
+            await sendGlobalFriendRequest(credentials, request.toId);
+          } catch (requestError) {
+            migratedLegacyRequestIds.current.delete(request.id);
+            throw requestError;
+          }
+        }
+        const globalState = await getGlobalFriendState(credentials);
+        if (!isActive) return;
+        setPageState((previous) => ({
+          ...previous,
+          accountId: globalState.accountId,
+          friendState: {
+            friendships: globalState.friendships,
+            requests: globalState.requests,
+          },
+          error: '',
+        }));
+      } catch (migrationError) {
+        if (isActive) {
+          setPageState((previous) => ({
+            ...previous,
+            error: migrationError instanceof Error
+              ? migrationError.message
+              : 'Não foi possível sincronizar a solicitação de amizade pendente.',
+          }));
+        }
+      }
+    };
+
+    migrateLegacyRequests();
+    return () => {
+      isActive = false;
+    };
+  }, [currentAccount?.email, currentAccount?.id, globalAccounts, legacyRequests]);
+
   const accountById = new Map(accounts.map((account) => [account.id, account]));
+  if (currentAccount && pageState.accountId) {
+    accountById.set(pageState.accountId, { ...currentAccount, id: pageState.accountId });
+  }
   const allAccountsById = new Map(accountById);
   globalAccounts.forEach((account) => {
     const mergedAccount = { ...allAccountsById.get(account.id), ...account };
@@ -128,32 +234,38 @@ export default function Amigos({ user }) {
     accountById.set(account.id, mergedAccount);
   });
   const allAccounts = [...allAccountsById.values()];
-  const friendIds = new Set(
-    friendState.friendships
+  const friendIds = new Set([
+    ...legacyFriendships
       .filter((friendship) => friendship.members.includes(currentAccount?.id))
       .map((friendship) => friendship.members.find((memberId) => memberId !== currentAccount?.id)),
-  );
+    ...(
+    friendState.friendships
+      .filter((friendship) => friendship.members.includes(currentAccountId))
+      .map((friendship) => friendship.members.find((memberId) => memberId !== currentAccountId))
+    ),
+  ]);
   const relevantRequests = friendState.requests.filter((request) => (
     request.status === 'pending'
-    && (request.fromId === currentAccount?.id || request.toId === currentAccount?.id)
+    && (request.fromId === currentAccountId || request.toId === currentAccountId)
   ));
   const friends = [...friendIds]
     .map((id) => accountById.get(id))
     .filter(Boolean)
     .map((account, index) => getPerson(account, index));
   const incomingRequests = relevantRequests
-    .filter((request) => request.toId === currentAccount?.id)
+    .filter((request) => request.toId === currentAccountId)
     .map((request, index) => {
       const account = accountById.get(request.fromId);
       return account ? { ...getPerson(account, index), requestId: request.id } : null;
     })
     .filter(Boolean);
   const outgoingRequestIds = new Set(relevantRequests
-    .filter((request) => request.fromId === currentAccount?.id)
+    .filter((request) => request.fromId === currentAccountId)
     .map((request) => request.toId));
   const suggestions = allAccounts
     .filter((account) => (
-      account.id !== currentAccount?.id
+      account.id !== currentAccountId
+      && account.email?.toLowerCase() !== currentAccount?.email?.toLowerCase()
       && !friendIds.has(account.id)
     ))
     .map((account, index) => getPerson(account, index));
@@ -166,87 +278,71 @@ export default function Amigos({ user }) {
     `${person.name} ${person.email || ''}`.toLocaleLowerCase('pt-BR').includes(query)
   ));
 
-  const refreshFriends = () => setPageState(readFriendsPageState(user));
+  const refreshFriends = async () => {
+    if (!currentAccount?.email) return;
+    const credentials = getAccountPresenceCredentials(currentAccount.email);
+    const globalState = await getGlobalFriendState(credentials);
+    setPageState((previous) => ({
+      ...previous,
+      accountId: globalState.accountId,
+      friendState: {
+        friendships: globalState.friendships,
+        requests: globalState.requests,
+      },
+      error: '',
+    }));
+  };
 
-  const sendRequest = (person) => {
-    if (!currentAccount) return;
+  const sendRequest = async (person) => {
+    if (!currentAccount?.email) return;
     setError('');
     setNotice('');
     try {
-      const result = sendFriendRequest(currentAccount.id, person.id);
+      const credentials = getAccountPresenceCredentials(currentAccount.email);
+      const result = await sendGlobalFriendRequest(credentials, person.id);
       if (result.status === 'incoming') {
+        await refreshFriends();
         setNotice(`${person.name} já enviou uma solicitação. Você pode confirmá-la nas solicitações recebidas.`);
         return;
       }
       if (result.status === 'friends') {
-        refreshFriends();
+        await refreshFriends();
         setNotice(`${person.name} já está na sua lista de amigos.`);
         return;
       }
 
-      try {
-        createNotifications({
-          recipientIds: [person.id],
-          actorId: currentAccount.id,
-          actorName: currentAccount.name,
-          type: 'friend',
-          title: 'Nova solicitação de amizade',
-          message: `${currentAccount.name} quer adicionar você como amigo.`,
-          path: '/amigos',
-        });
-      } catch (notificationError) {
-        setError(`Solicitação enviada, mas não foi possível notificar ${person.name}: ${notificationError instanceof Error ? notificationError.message : 'erro desconhecido.'}`);
-        refreshFriends();
-        return;
-      }
-
-      refreshFriends();
+      await refreshFriends();
       setNotice(`Solicitação enviada para ${person.name}.`);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Não foi possível enviar a solicitação.');
     }
   };
 
-  const confirmRequest = (person) => {
-    if (!currentAccount) return;
+  const confirmRequest = async (person) => {
+    if (!currentAccount?.email) return;
     setError('');
     setNotice('');
     try {
-      acceptFriendRequest(person.requestId, currentAccount.id);
-      try {
-        createNotifications({
-          recipientIds: [person.id],
-          actorId: currentAccount.id,
-          actorName: currentAccount.name,
-          type: 'friend',
-          title: 'Solicitação aceita',
-          message: `${currentAccount.name} aceitou sua solicitação de amizade.`,
-          path: '/amigos',
-        });
-      } catch (notificationError) {
-        setError(`Amizade confirmada, mas não foi possível notificar ${person.name}: ${notificationError instanceof Error ? notificationError.message : 'erro desconhecido.'}`);
-        refreshFriends();
-        return;
-      }
-      refreshFriends();
+      const credentials = getAccountPresenceCredentials(currentAccount.email);
+      await respondToGlobalFriendRequest(credentials, person.requestId, 'accept');
+      await refreshFriends();
       setNotice(`Agora você e ${person.name} são amigos.`);
     } catch (acceptError) {
       setError(acceptError instanceof Error ? acceptError.message : 'Não foi possível confirmar a solicitação.');
-      refreshFriends();
     }
   };
 
-  const declineRequest = (person) => {
-    if (!currentAccount) return;
+  const declineRequest = async (person) => {
+    if (!currentAccount?.email) return;
     setError('');
     setNotice('');
     try {
-      declineFriendRequest(person.requestId, currentAccount.id);
-      refreshFriends();
+      const credentials = getAccountPresenceCredentials(currentAccount.email);
+      await respondToGlobalFriendRequest(credentials, person.requestId, 'decline');
+      await refreshFriends();
       setNotice(`Solicitação de ${person.name} recusada.`);
     } catch (declineError) {
       setError(declineError instanceof Error ? declineError.message : 'Não foi possível recusar a solicitação.');
-      refreshFriends();
     }
   };
 
