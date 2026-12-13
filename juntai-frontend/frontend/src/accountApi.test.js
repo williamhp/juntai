@@ -48,6 +48,23 @@ test('global suggestions return only account ids and names', async () => {
   }
 });
 
+test('global suggestions omit legacy non-numeric account ids', async () => {
+  const previousFetch = globalThis.fetch;
+  let requestUrl = '';
+  globalThis.fetch = async (url) => {
+    requestUrl = url;
+    return new Response(JSON.stringify({ accounts: [{ id: 42, name: 'Ana Silva' }] }), { status: 200 });
+  };
+
+  try {
+    const accounts = await getGlobalSuggestedAccounts('account-legacy-123', 'https://api.example.com');
+    assert.equal(requestUrl, 'https://api.example.com/api/users/suggestions');
+    assert.deepEqual(accounts, [{ id: '42', name: 'Ana Silva' }]);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test('global registration reports API validation errors', async () => {
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(

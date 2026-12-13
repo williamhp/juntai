@@ -45,7 +45,13 @@ export async function registerGlobalAccount({ name, email, salt, passwordHash },
 }
 
 export async function getGlobalSuggestedAccounts(excludeAccountId, baseUrl) {
-  const query = excludeAccountId
+  const numericExcludeId = typeof excludeAccountId === 'string' && /^\d+$/.test(excludeAccountId)
+    ? Number(excludeAccountId)
+    : NaN;
+  const canExcludeAccount = Number.isSafeInteger(numericExcludeId)
+    && numericExcludeId >= 1
+    && numericExcludeId <= 2147483647;
+  const query = canExcludeAccount
     ? `?excludeId=${encodeURIComponent(excludeAccountId)}`
     : '';
   const result = await requestJson(`/api/users/suggestions${query}`, undefined, baseUrl);
