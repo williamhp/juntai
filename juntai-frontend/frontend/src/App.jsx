@@ -85,7 +85,7 @@ const notificationIcon = {
   system: 'sparkles',
 };
 
-function Header({ user, onLogout }) {
+function Header({ user, onLogout, isMobileMenuOpen, onToggleMobileMenu }) {
   const location = useLocation();
   const [search, setSearch] = useState('');
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
@@ -153,6 +153,16 @@ function Header({ user, onLogout }) {
   return (
     <header className="topbar">
       <div className="topbar-inner">
+        <button
+          className="icon-button mobile-menu-toggle"
+          type="button"
+          aria-label={isMobileMenuOpen ? 'Fechar menu de navegação' : 'Abrir menu de navegação'}
+          aria-controls="primary-navigation"
+          aria-expanded={isMobileMenuOpen}
+          onClick={onToggleMobileMenu}
+        >
+          <Icon name={isMobileMenuOpen ? 'close' : 'menu'} size={21} />
+        </button>
         <Link className="brand" to="/feed" aria-label="Juntai, início">
           <span className="brand-mark">j</span>
           <span className="brand-name">juntai</span>
@@ -304,11 +314,15 @@ function Header({ user, onLogout }) {
   );
 }
 
-function Sidebar({ onLogout }) {
+function Sidebar({ onLogout, isMobileMenuOpen, onNavigate }) {
   const location = useLocation();
   const renderLink = (item) => (
     <li key={item.path}>
-      <Link className={`nav-link ${location.pathname === item.path ? 'active' : ''}`} to={item.path}>
+      <Link
+        className={`nav-link ${location.pathname === item.path ? 'active' : ''}`}
+        to={item.path}
+        onClick={onNavigate}
+      >
         <Icon name={item.icon} size={19} />
         <span>{item.label}</span>
         {item.badge && <span className="nav-badge">{item.badge}</span>}
@@ -317,13 +331,19 @@ function Sidebar({ onLogout }) {
   );
 
   return (
-    <aside className="left-rail" aria-label="Navegação principal">
-      <nav>
+    <aside
+      className={`left-rail${isMobileMenuOpen ? ' mobile-open' : ''}`}
+      aria-label="Navegação principal"
+    >
+      <nav id="primary-navigation">
         <ul className="nav-list">{navigation.map(renderLink)}</ul>
         <div className="nav-divider" />
         <ul className="nav-list">{extraNavigation.map(renderLink)}</ul>
       </nav>
-      <button className="logout-button" type="button" onClick={onLogout}>
+      <button className="logout-button" type="button" onClick={() => {
+        onNavigate();
+        onLogout();
+      }}>
         <Icon name="logout" size={18} /> Sair
       </button>
     </aside>
@@ -391,6 +411,8 @@ function Placeholder({ title }) {
 
 function Layout({ user, onLogout, onUpdateProfilePhoto }) {
   const location = useLocation();
+  const [mobileMenuState, setMobileMenuState] = useState({ isOpen: false, pathname: location.pathname });
+  const isMobileMenuOpen = mobileMenuState.isOpen && mobileMenuState.pathname === location.pathname;
   const isNetworkPage = ['/amigos', '/comunidades'].includes(location.pathname);
   const isSettingsPage = location.pathname === '/servicos';
   const logout = () => {
@@ -417,11 +439,42 @@ function Layout({ user, onLogout, onUpdateProfilePhoto }) {
     logout();
   };
 
+  useEffect(() => {
+    if (!isMobileMenuOpen) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') {
+        setMobileMenuState({ isOpen: false, pathname: location.pathname });
+      }
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [isMobileMenuOpen, location.pathname]);
+
   return (
     <>
-      <Header user={user} onLogout={logout} />
+      <Header
+        user={user}
+        onLogout={logout}
+        isMobileMenuOpen={isMobileMenuOpen}
+        onToggleMobileMenu={() => setMobileMenuState({
+          isOpen: !isMobileMenuOpen,
+          pathname: location.pathname,
+        })}
+      />
       <div className={`app-shell${location.pathname === '/mensagens' ? ' app-shell-messages' : ''}${isNetworkPage ? ' app-shell-network' : ''}${isSettingsPage ? ' app-shell-settings' : ''}`}>
-        <Sidebar onLogout={logout} />
+        {isMobileMenuOpen && (
+          <button
+            className="mobile-menu-backdrop"
+            type="button"
+            aria-label="Fechar menu de navegação"
+            onClick={() => setMobileMenuState({ isOpen: false, pathname: location.pathname })}
+          />
+        )}
+        <Sidebar
+          onLogout={logout}
+          isMobileMenuOpen={isMobileMenuOpen}
+          onNavigate={() => setMobileMenuState({ isOpen: false, pathname: location.pathname })}
+        />
         <main className="page-main">
           <Routes>
             <Route path="/perfil" element={<Perfil
