@@ -1,16 +1,21 @@
 const db = require('../config/database');
 
 const UserModel = {
-    getAllUsers: async () => {
-        const [rows] = await db.query('SELECT id, name, email, course FROM users');
-        return rows;
+    getSuggestedUsers: async (excludeId) => {
+        const [rows] = excludeId
+            ? await db.query(
+                'SELECT id, name FROM users WHERE id <> ? ORDER BY created_at DESC, id DESC',
+                [excludeId]
+            )
+            : await db.query('SELECT id, name FROM users ORDER BY created_at DESC, id DESC');
+        return rows.map((user) => ({ id: String(user.id), name: user.name }));
     },
-    createUser: async (name, email, passwordHash) => {
+    createUser: async (name, email, passwordVerifier) => {
         const [result] = await db.query(
-            'INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)', 
-            [name, email, passwordHash]
+            'INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)',
+            [name, email, passwordVerifier]
         );
-        return result.insertId;
+        return String(result.insertId);
     }
 };
 module.exports = UserModel;

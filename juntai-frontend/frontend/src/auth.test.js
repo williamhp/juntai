@@ -2,9 +2,74 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   listRegisteredAccounts,
+  registerAccount,
   updateAccountDetails,
   updateAccountPhoto,
 } from './auth.js';
+
+test('new registrations are stored globally before being saved to this browser', async () => {
+  const previousLocalStorage = globalThis.localStorage;
+  const previousFetch = globalThis.fetch;
+  const values = new Map();
+  let requestBody;
+  globalThis.localStorage = {
+    getItem: (key) => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  globalThis.fetch = async (_url, options) => {
+    requestBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({
+      account: { id: 42, name: 'Ana Silva' },
+    }), { status: 201 });
+  };
+
+  try {
+    const account = await registerAccount({
+      name: 'Ana Silva',
+      ra: '123',
+      email: 'ANA@example.com',
+      password: 'strong-password',
+    }, 'https://api.example.com');
+
+    assert.equal(account.id, '42');
+    assert.equal(account.email, 'ana@example.com');
+    assert.equal(requestBody.password, undefined);
+    assert.equal(requestBody.passwordHash.length, 64);
+    assert.equal(listRegisteredAccounts()[0].id, '42');
+  } finally {
+    if (previousLocalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousLocalStorage;
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('failed global registration does not create a browser-only account', async () => {
+  const previousLocalStorage = globalThis.localStorage;
+  const previousFetch = globalThis.fetch;
+  const values = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  globalThis.fetch = async () => new Response(
+    JSON.stringify({ erro: 'Não foi possível conectar ao servidor de contas.' }),
+    { status: 503 },
+  );
+
+  try {
+    await assert.rejects(registerAccount({
+      name: 'Ana Silva',
+      ra: '123',
+      email: 'ana@example.com',
+      password: 'strong-password',
+    }, 'https://api.example.com'), /Não foi possível conectar ao servidor de contas/);
+    assert.equal(values.has('juntai:accounts'), false);
+  } finally {
+    if (previousLocalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousLocalStorage;
+    globalThis.fetch = previousFetch;
+  }
+});
 
 test('profile photos persist with account details and can be removed', () => {
   const previousLocalStorage = globalThis.localStorage;

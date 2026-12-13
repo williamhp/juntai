@@ -1,23 +1,71 @@
 const UserModel = require('../models/UserModel');
 
+function parseRegistration(body) {
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const salt = typeof body?.salt === 'string' ? body.salt : '';
+    const passwordHash = typeof body?.passwordHash === 'string' ? body.passwordHash : '';
+
+    if (!name || name.length > 100) {
+        return { error: 'Informe um nome com até 100 caracteres.' };
+    }
+    if (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return { error: 'Informe um endereço de e-mail válido.' };
+    }
+    if (!/^[a-f\d]{32}$/i.test(salt) || !/^[a-f\d]{64}$/i.test(passwordHash)) {
+        return { error: 'Os dados de autenticação enviados são inválidos.' };
+    }
+
+    return {
+        name,
+        email,
+        passwordVerifier: `pbkdf2$120000$sha256$${salt}$${passwordHash}`,
+    };
+}
+
 const UserController = {
-    listarUsuarios: async (req, res) => {
+    listarSugestoes: async (req, res) => {
+        const excludeId = req.query.excludeId;
+        const numericExcludeId = excludeId === undefined ? null : Number(excludeId);
+        if (excludeId !== undefined && (
+            !/^\d+$/.test(excludeId)
+            || !Number.isSafeInteger(numericExcludeId)
+            || numericExcludeId < 1
+            || numericExcludeId > 2147483647
+        )) {
+            return res.status(400).json({ erro: 'O identificador da conta é inválido.' });
+        }
+
         try {
-            const users = await UserModel.getAllUsers();
-            res.status(200).json(users); // 200 = OK
-        } catch (error) {
-            res.status(500).json({ erro: 'Erro ao buscar usuários', detalhe: error.message });
+            const users = await UserModel.getSuggestedUsers(numericExcludeId);
+            return res.status(200).json({ accounts: users });
+        } catch {
+            return res.status(500).json({ erro: 'Não foi possível carregar as sugestões de usuários.' });
         }
     },
+
     cadastrarUsuario: async (req, res) => {
-        const { name, email, password } = req.body;
-        try {
-            // Aqui você faria o hash da senha antes de salvar
-            await UserModel.createUser(name, email, password);
-            res.status(201).json({ mensagem: 'Usuário criado com sucesso!' }); // 201 = Criado
-        } catch (error) {
-            res.status(400).json({ erro: 'Erro ao criar usuário', detalhe: error.message });
+        const registration = parseRegistration(req.body);
+        if (registration.error) {
+            return res.status(400).json({ erro: registration.error });
         }
-    }
+
+        try {
+            const id = await UserModel.createUser(
+                registration.name,
+                registration.email,
+                registration.passwordVerifier,
+            );
+            return res.status(201).json({
+                account: { id, name: registration.name },
+            });
+        } catch (error) {
+            if (error.code === 'ER_DUP_ENTRY' || error.errno === 1062) {
+                return res.status(409).json({ erro: 'Já existe uma conta cadastrada com este e-mail.' });
+            }
+            return res.status(500).json({ erro: 'Não foi possível cadastrar a conta.' });
+        }
+    },
 };
+
 module.exports = UserController;

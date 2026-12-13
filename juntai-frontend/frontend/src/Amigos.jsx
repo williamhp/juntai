@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { listRegisteredAccounts } from './auth';
+import { getGlobalSuggestedAccounts } from './accountApi';
 import FavoriteToggle from './FavoriteToggle';
 import Icon from './Icon';
 import { useFavorites } from './favoriteStorage';
@@ -75,6 +76,8 @@ export default function Amigos({ user }) {
   const userId = user?.id;
   const userEmail = user?.email;
   const [pageState, setPageState] = useState(() => readFriendsPageState(user));
+  const [globalAccounts, setGlobalAccounts] = useState([]);
+  const [globalAccountsError, setGlobalAccountsError] = useState('');
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -86,7 +89,37 @@ export default function Amigos({ user }) {
     return subscribeToFriendState(refresh);
   }, [userId, userEmail]);
 
+  useEffect(() => {
+    if (!currentAccount?.id) return undefined;
+    let isActive = true;
+    const refreshGlobalAccounts = async () => {
+      try {
+        const suggestions = await getGlobalSuggestedAccounts(currentAccount.id);
+        if (!isActive) return;
+        setGlobalAccounts(suggestions);
+        setGlobalAccountsError('');
+      } catch (loadError) {
+        if (!isActive) return;
+        setGlobalAccountsError(loadError instanceof Error
+          ? loadError.message
+          : 'Não foi possível carregar sugestões globais de amizade.');
+      }
+    };
+
+    refreshGlobalAccounts();
+    const refreshTimer = window.setInterval(refreshGlobalAccounts, 30_000);
+    return () => {
+      isActive = false;
+      window.clearInterval(refreshTimer);
+    };
+  }, [currentAccount?.id]);
+
   const accountById = new Map(accounts.map((account) => [account.id, account]));
+  const allAccountsById = new Map(accountById);
+  globalAccounts.forEach((account) => {
+    if (!allAccountsById.has(account.id)) allAccountsById.set(account.id, account);
+  });
+  const allAccounts = [...allAccountsById.values()];
   const friendIds = new Set(
     friendState.friendships
       .filter((friendship) => friendship.members.includes(currentAccount?.id))
@@ -114,7 +147,7 @@ export default function Amigos({ user }) {
   const outgoingRequestIds = new Set(relevantRequests
     .filter((request) => request.fromId === currentAccount?.id)
     .map((request) => request.toId));
-  const suggestions = accounts
+  const suggestions = allAccounts
     .filter((account) => (
       account.id !== currentAccount?.id
       && !friendIds.has(account.id)
@@ -127,7 +160,7 @@ export default function Amigos({ user }) {
     `${friend.name} ${friend.email}`.toLocaleLowerCase('pt-BR').includes(query)
   ));
   const filteredSuggestions = suggestions.filter((person) => (
-    `${person.name} ${person.email}`.toLocaleLowerCase('pt-BR').includes(query)
+    `${person.name} ${person.email || ''}`.toLocaleLowerCase('pt-BR').includes(query)
   ));
 
   const refreshFriends = () => setPageState(readFriendsPageState(user));
@@ -230,8 +263,8 @@ export default function Amigos({ user }) {
         </button>
       </header>
 
-      {(pageState.error || error || favoriteError) && (
-        <p className="network-feedback error" role="alert">{pageState.error || error || favoriteError}</p>
+      {(pageState.error || error || favoriteError || globalAccountsError) && (
+        <p className="network-feedback error" role="alert">{pageState.error || error || favoriteError || globalAccountsError}</p>
       )}
       {notice && <p className="network-feedback success" role="status">{notice}</p>}
 
@@ -320,8 +353,8 @@ export default function Amigos({ user }) {
               </div>
             ) : (
               <p className="network-empty-state">
-                {accounts.length <= 1
-                  ? 'Nenhum outro usuário cadastrado foi encontrado neste navegador.'
+                {allAccounts.length <= 1
+                  ? 'Nenhum outro usuário cadastrado foi encontrado.'
                   : 'Não há novas sugestões. Você já enviou solicitações ou adicionou os outros usuários.'}
               </p>
             )}

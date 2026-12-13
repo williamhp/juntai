@@ -5,13 +5,14 @@ const db = require('./db');
 const app = express();
 app.use(cors());
 app.use(express.json());
+app.use('/api', require('./routes/userRoutes'));
 
-app.get('/api/usuarios', async (req, res) => {
+app.get('/api/health', async (req, res) => {
     try {
-        const [rows] = await db.query('SELECT * FROM users');
-        res.json(rows);
-    } catch (error) {
-        res.status(500).json({ erro: error.message });
+        await db.query('SELECT 1');
+        res.status(200).json({ status: 'ok' });
+    } catch {
+        res.status(503).json({ status: 'unavailable' });
     }
 });
 

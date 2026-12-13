@@ -14,3 +14,8 @@ The React Compiler is not enabled on this template because of its impact on dev 
 ## Expanding the Oxlint configuration
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+## Conexão com o backend
+
+Copie `.env.example` para `.env` e ajuste `VITE_API_BASE_URL` para o endereço do backend Express.
+No Render, defina `VITE_API_BASE_URL` nas variáveis do **Static Site** e faça um novo deploy para
+que o Vite inclua o endereço no build. O cadastro e as sugestões de usuários usam esse backend.

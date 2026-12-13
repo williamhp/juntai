@@ -1,3 +1,5 @@
+import { registerGlobalAccount } from './accountApi.js';
+
 const accountsStorageKey = 'juntai:accounts';
 const legacyDataOwnerStorageKey = 'juntai:legacy-data-owner';
 const passwordIterations = 120_000;
@@ -71,7 +73,7 @@ async function hashPassword(password, salt) {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export async function registerAccount({ name, ra, email, password }) {
+export async function registerAccount({ name, ra, email, password }, apiBaseUrl) {
   const normalizedName = name.trim();
   const normalizedRa = ra.trim();
   const normalizedEmail = email.trim().toLowerCase();
@@ -94,7 +96,20 @@ export async function registerAccount({ name, ra, email, password }) {
   const randomSalt = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const salt = Array.from(randomSalt, (byte) => byte.toString(16).padStart(2, '0')).join('');
   const passwordHash = await hashPassword(password, salt);
-  const account = { id: createAccountId(), name: normalizedName, ra: normalizedRa, email: normalizedEmail, salt, passwordHash };
+  const globalAccount = await registerGlobalAccount({
+    name: normalizedName,
+    email: normalizedEmail,
+    salt,
+    passwordHash,
+  }, apiBaseUrl);
+  const account = {
+    id: globalAccount.id,
+    name: normalizedName,
+    ra: normalizedRa,
+    email: normalizedEmail,
+    salt,
+    passwordHash,
+  };
 
   if (localStorage.getItem(legacyDataOwnerStorageKey) === null) {
     const firstAccount = accounts[0] || account;

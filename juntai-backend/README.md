@@ -14,3 +14,9 @@ npm run dev
 ```
 
 O servidor valida a conexão TLS com o TiDB antes de começar a escutar na porta `3000`. Não envie `.env` nem credenciais para o Git; mantenha o certificado CA local e protegido conforme a política do projeto.
+
+## Contas globais
+
+- `POST /api/users` registra nome, e-mail e o verificador de senha derivado no navegador. A senha em texto puro não é enviada.
+- `GET /api/users/suggestions?excludeId=<id>` lista somente os identificadores e nomes públicos, sem retornar e-mails ou hashes.
+- `GET /api/health` verifica a conexão com o TiDB sem expor registros.
