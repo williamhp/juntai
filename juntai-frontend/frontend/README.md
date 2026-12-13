@@ -17,5 +17,6 @@ If you are developing a production application, we recommend using TypeScript wi
 ## Conexão com o backend
 
 Copie `.env.example` para `.env` e ajuste `VITE_API_BASE_URL` para o endereço do backend Express.
-No Render, defina `VITE_API_BASE_URL` nas variáveis do **Static Site** e faça um novo deploy para
-que o Vite inclua o endereço no build. O cadastro e as sugestões de usuários usam esse backend.
+O build de produção usa `.env.production`, com a URL pública do backend. No Render, uma variável
+`VITE_API_BASE_URL` definida no **Static Site** pode substituir esse valor; qualquer alteração exige
+um novo deploy para que o Vite inclua o endereço no build. O cadastro e as sugestões usam o backend.

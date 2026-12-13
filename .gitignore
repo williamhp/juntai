@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+!juntai-frontend/frontend/.env.production
 **/node_modules/
 **/dist/
 **/dist-ssr/
