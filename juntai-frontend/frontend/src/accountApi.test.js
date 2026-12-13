@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   authenticateGlobalAccount,
+  getGlobalNotifications,
   getGlobalMessageState,
   getGlobalSuggestedAccounts,
   getGlobalFriendState,
   markGlobalFriendNotificationRead,
+  markGlobalNotificationRead,
+  markAllGlobalNotificationsRead,
   registerGlobalAccount,
+  publishGlobalNotification,
   sendGlobalDirectMessage,
   markGlobalConversationRead,
   sendGlobalFriendRequest,
@@ -325,6 +329,57 @@ test('global messaging sends and marks a friend conversation as read', async () 
     assert.equal(requests[0].body.recipientId, '8');
     assert.equal(requests[1].url, 'https://api.example.com/api/messages/read');
     assert.equal(requests[1].body.otherAccountId, '8');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('global notifications load media events and send read actions to the server', async () => {
+  const previousFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) });
+    if (url.endsWith('/api/notifications/state')) {
+      return new Response(JSON.stringify({
+        notifications: [{
+          id: 'global-notification:19',
+          recipientId: '7',
+          actorId: '8',
+          actorName: 'Will Derek',
+          type: 'video',
+          title: 'Novo vídeo na biblioteca',
+          message: 'Will Derek adicionou um vídeo.',
+          path: '/videos',
+          createdAt: '2026-12-13T20:00:00.000Z',
+          time: '13 de dez., 17:00',
+          readAt: null,
+        }],
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ sent: 1, status: 'read' }), { status: 201 });
+  };
+
+  try {
+    const credentials = {
+      email: 'ana@example.com',
+      passwordVerifier: 'pbkdf2$120000$sha256$',
+    };
+    const notifications = await getGlobalNotifications(credentials, 'https://api.example.com');
+    const sent = await publishGlobalNotification(credentials, {
+      type: 'music',
+      title: 'Nova música',
+      message: 'Ana adicionou uma música.',
+      path: '/musicas',
+    }, 'https://api.example.com');
+    await markGlobalNotificationRead(credentials, 'global-notification:19', 'https://api.example.com');
+    await markAllGlobalNotificationsRead(credentials, 'https://api.example.com');
+
+    assert.equal(notifications[0].type, 'video');
+    assert.equal(sent, 1);
+    assert.equal(requests[1].url, 'https://api.example.com/api/notifications');
+    assert.equal(requests[1].body.type, 'music');
+    assert.equal(requests[2].body.notificationId, 'global-notification:19');
+    assert.equal(requests[3].url, 'https://api.example.com/api/notifications/read-all');
   } finally {
     globalThis.fetch = previousFetch;
   }

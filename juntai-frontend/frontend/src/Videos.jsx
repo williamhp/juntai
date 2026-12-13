@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { readAccountStorage, writeAccountStorage } from './accountStorage';
+import { getAccountPresenceCredentials } from './auth';
+import { publishGlobalNotification } from './accountApi';
 import Icon from './Icon';
 import { deleteVideoFile, getVideoFile, saveVideoFile } from './videoStorage';
 
@@ -107,7 +109,7 @@ function VideoCard({ video, onEdit, onDelete }) {
   );
 }
 
-export default function Videos() {
+export default function Videos({ user }) {
   const [initialState] = useState(loadVideos);
   const [videos, setVideos] = useState(initialState.videos);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
@@ -195,6 +197,19 @@ export default function Videos() {
 
       setIsEditorOpen(false);
       setNotice(editingVideo ? `"${title}" foi atualizado.` : `"${title}" foi adicionado.`);
+      if (!editingVideo) {
+        try {
+          const credentials = getAccountPresenceCredentials(user?.email);
+          await publishGlobalNotification(credentials, {
+            type: 'video',
+            title: 'Novo vídeo na biblioteca',
+            message: `${user?.name || 'Um amigo'} adicionou "${title}" à biblioteca pessoal de vídeos. O arquivo fica no dispositivo de quem publicou.`,
+            path: '/videos',
+          });
+        } catch (notificationError) {
+          setError(`Vídeo adicionado, mas não foi possível notificar seus amigos: ${notificationError instanceof Error ? notificationError.message : 'erro desconhecido.'}`);
+        }
+      }
 
       if (form.file && editingVideo?.fileId) {
         try {

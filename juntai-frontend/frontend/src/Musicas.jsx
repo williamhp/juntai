@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { readAccountStorage, writeAccountStorage } from './accountStorage';
+import { getAccountPresenceCredentials } from './auth';
+import { publishGlobalNotification } from './accountApi';
 import FavoriteToggle from './FavoriteToggle';
 import Icon from './Icon';
 import { deleteMusicFile, getMusicFile, saveMusicFile } from './musicStorage';
@@ -45,7 +47,7 @@ function createSongId() {
   return globalThis.crypto?.randomUUID?.() || `music-${Date.now()}-${Math.random()}`;
 }
 
-export default function Musicas() {
+export default function Musicas({ user }) {
   const [initialState] = useState(loadMusicState);
   const [songs, setSongs] = useState(initialState.songs);
   const [activeSongId, setActiveSongId] = useState(initialState.songs[0]?.id || null);
@@ -135,6 +137,17 @@ export default function Musicas() {
       setForm({ title: '', artist: '', file: null });
       setIsAddOpen(false);
       setNotice(`"${title}" foi adicionada à sua biblioteca.`);
+      try {
+        const credentials = getAccountPresenceCredentials(user?.email);
+        await publishGlobalNotification(credentials, {
+          type: 'music',
+          title: 'Nova música na biblioteca',
+          message: `${user?.name || 'Um amigo'} adicionou "${title}" à biblioteca pessoal de músicas. O arquivo fica no dispositivo de quem publicou.`,
+          path: '/musicas',
+        });
+      } catch (notificationError) {
+        setError(`Música adicionada, mas não foi possível notificar seus amigos: ${notificationError instanceof Error ? notificationError.message : 'erro desconhecido.'}`);
+      }
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Não foi possível adicionar a música.');
     } finally {

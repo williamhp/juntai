@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { listRegisteredAccounts } from './auth';
+import { getAccountPresenceCredentials, listRegisteredAccounts } from './auth';
 import { getAccountStorageKey, readAccountStorage } from './accountStorage';
 import { readFriendState, subscribeToFriendState } from './friendStorage';
 import { canViewPost } from './feedVisibility';
@@ -14,7 +14,7 @@ import { formatPublicationDate } from './feedDate';
 import { deleteFeedMedia, getFeedMedia, saveFeedMedia } from './feedMediaStorage';
 import Icon from './Icon';
 import { getMusicFile } from './musicStorage';
-import { createNotifications } from './notificationStorage';
+import { publishGlobalNotification } from './accountApi';
 
 const postsStorageKey = 'juntai:feed-posts';
 const communitiesStorageKey = 'juntai:communities';
@@ -688,6 +688,21 @@ export default function Feed({ user }) {
       setNotice(audience === 'friend'
         ? 'Sua publicação foi compartilhada com seus amigos.'
         : `Sua publicação foi compartilhada com ${selectedCommunity.name}.`);
+      if (audience === 'friend') {
+        try {
+          const credentials = getAccountPresenceCredentials(user?.email);
+          await publishGlobalNotification(credentials, {
+            type: musicFile ? 'music' : 'post',
+            title: musicFile ? 'Nova música no Feed' : 'Nova publicação',
+            message: musicFile
+              ? `${author} publicou uma música no Feed.`
+              : `${author} publicou no Feed.`,
+            path: '/feed',
+          });
+        } catch (notificationError) {
+          setError(`Publicação salva, mas não foi possível notificar seus amigos: ${notificationError instanceof Error ? notificationError.message : 'erro desconhecido.'}`);
+        }
+      }
     } catch (saveError) {
       const cleanupErrors = [];
       for (const attachment of attachments) {
@@ -731,7 +746,7 @@ export default function Feed({ user }) {
     }
   };
 
-  const toggleLike = (postId) => {
+  const toggleLike = async (postId) => {
     const wasLiked = Boolean(likedPosts[postId]);
     const post = posts.find((item) => item.id === postId);
     setLikedPosts((current) => ({ ...current, [postId]: !current[postId] }));
@@ -744,14 +759,13 @@ export default function Feed({ user }) {
       ));
       if (!recipient || recipient.id === user.id) return;
 
-      createNotifications({
-        recipientIds: [recipient.id],
-        actorId: user.id,
-        actorName: author,
+      const credentials = getAccountPresenceCredentials(user.email);
+      await publishGlobalNotification(credentials, {
         type: 'reaction',
         title: 'Curtiram sua publicação',
         message: `${author} curtiu sua publicação.`,
         path: '/feed',
+        recipientId: recipient.id,
       });
     } catch (notificationError) {
       setError(notificationError instanceof Error

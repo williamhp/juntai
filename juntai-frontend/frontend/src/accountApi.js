@@ -350,3 +350,87 @@ export async function markGlobalConversationRead(credentials, otherAccountId, ba
     }),
   }, baseUrl);
 }
+
+function notificationCredentials(credentials) {
+  if (!credentials?.email || !credentials?.passwordVerifier) {
+    throw new Error('Não foi possível identificar sua conta para acessar as notificações.');
+  }
+  return {
+    email: credentials.email,
+    passwordVerifier: credentials.passwordVerifier,
+  };
+}
+
+function isValidNotification(notification) {
+  return notification
+    && typeof notification.id === 'string'
+    && typeof notification.recipientId === 'string'
+    && typeof notification.actorId === 'string'
+    && typeof notification.actorName === 'string'
+    && ['message', 'post', 'community', 'friend', 'reaction', 'system', 'video', 'music'].includes(notification.type)
+    && typeof notification.title === 'string'
+    && typeof notification.message === 'string'
+    && typeof notification.path === 'string'
+    && typeof notification.createdAt === 'string'
+    && typeof notification.time === 'string'
+    && (notification.readAt === null || typeof notification.readAt === 'string');
+}
+
+export async function getGlobalNotifications(credentials, baseUrl) {
+  const result = await requestJson('/api/notifications/state', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(notificationCredentials(credentials)),
+  }, baseUrl);
+  if (!Array.isArray(result.notifications) || result.notifications.some((item) => !isValidNotification(item))) {
+    throw new Error('A lista global de notificações retornada pelo servidor é inválida.');
+  }
+  return result.notifications;
+}
+
+export async function publishGlobalNotification(credentials, {
+  type,
+  title,
+  message,
+  path,
+  recipientId,
+}, baseUrl) {
+  if (!['post', 'reaction', 'video', 'music'].includes(type)) {
+    throw new Error('O tipo desta notificação não é válido.');
+  }
+  const result = await requestJson('/api/notifications', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...notificationCredentials(credentials),
+      type,
+      title,
+      message,
+      path,
+      ...(recipientId === undefined ? {} : { recipientId: String(recipientId) }),
+    }),
+  }, baseUrl);
+  if (!Number.isInteger(result.sent) || result.sent < 0) {
+    throw new Error('O servidor não confirmou o envio das notificações.');
+  }
+  return result.sent;
+}
+
+export async function markGlobalNotificationRead(credentials, notificationId, baseUrl) {
+  return requestJson('/api/notifications/read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...notificationCredentials(credentials),
+      notificationId,
+    }),
+  }, baseUrl);
+}
+
+export async function markAllGlobalNotificationsRead(credentials, baseUrl) {
+  return requestJson('/api/notifications/read-all', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(notificationCredentials(credentials)),
+  }, baseUrl);
+}

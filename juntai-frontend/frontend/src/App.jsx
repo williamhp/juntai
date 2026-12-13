@@ -85,6 +85,8 @@ const notificationIcon = {
   friend: 'users',
   reaction: 'heart',
   system: 'sparkles',
+  video: 'video',
+  music: 'music',
 };
 
 function Header({ user, onLogout, isMobileMenuOpen, onToggleMobileMenu }) {
@@ -516,9 +518,9 @@ function Layout({ user, onLogout, onUpdateProfilePhoto }) {
             <Route path="/amigos" element={<Amigos user={user} />} />
             <Route path="/comunidades" element={<Comunidades user={user} />} />
             <Route path="/fotos" element={<Fotos />} />
-            <Route path="/videos" element={<Videos />} />
+            <Route path="/videos" element={<Videos user={user} />} />
             <Route path="/video" element={<Navigate to="/videos" replace />} />
-            <Route path="/musicas" element={<Musicas />} />
+            <Route path="/musicas" element={<Musicas user={user} />} />
             <Route path="/servicos" element={<Servicos user={user} onDeleteAccount={deleteCurrentAccount} />} />
             <Route path="/eventos" element={<Eventos />} />
             <Route path="/favoritos" element={<Favoritos />} />

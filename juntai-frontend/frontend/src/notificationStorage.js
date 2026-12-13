@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import { getAccountPresenceCredentials } from './auth.js';
 import {
+  getGlobalNotifications,
   getGlobalFriendState,
+  markAllGlobalNotificationsRead,
   markAllGlobalFriendNotificationsRead,
+  markGlobalNotificationRead,
   markGlobalFriendNotificationRead,
 } from './accountApi.js';
 
 const notificationsStorageKey = 'juntai:notifications';
 const notificationsChangedEvent = 'juntai:notifications-changed';
-const notificationTypes = ['message', 'post', 'community', 'friend', 'reaction', 'system'];
+const notificationTypes = ['message', 'post', 'community', 'friend', 'reaction', 'system', 'video', 'music'];
 
 function isNotification(value) {
   return value
@@ -101,6 +104,19 @@ export function createNotifications({ recipientIds, actorId, actorName, type, ti
 }
 
 export async function markNotificationRead(notificationId, accountId, email) {
+  if (notificationId.startsWith('friend-request:') || notificationId.startsWith('friend-accepted:')) {
+    const credentials = getAccountPresenceCredentials(email);
+    await markGlobalFriendNotificationRead(credentials, notificationId);
+    window.dispatchEvent(new Event(notificationsChangedEvent));
+    return;
+  }
+  if (notificationId.startsWith('global-notification:')) {
+    const credentials = getAccountPresenceCredentials(email);
+    await markGlobalNotificationRead(credentials, notificationId);
+    window.dispatchEvent(new Event(notificationsChangedEvent));
+    return;
+  }
+
   const notifications = readAllNotifications();
   const target = notifications.find((item) => item.id === notificationId && item.recipientId === accountId);
   if (target && !target.readAt) {
@@ -109,15 +125,17 @@ export async function markNotificationRead(notificationId, accountId, email) {
     ));
     saveNotifications(updatedNotifications);
   }
-  if (notificationId.startsWith('friend-request:') || notificationId.startsWith('friend-accepted:')) {
-    const credentials = getAccountPresenceCredentials(email);
-    await markGlobalFriendNotificationRead(credentials, notificationId);
-    window.dispatchEvent(new Event(notificationsChangedEvent));
-  }
 }
 
 export async function markAllNotificationsRead(accountId, email) {
   if (!accountId) return;
+  if (email) {
+    const credentials = getAccountPresenceCredentials(email);
+    await Promise.all([
+      markAllGlobalFriendNotificationsRead(credentials),
+      markAllGlobalNotificationsRead(credentials),
+    ]);
+  }
   const notifications = readAllNotifications();
   const readAt = new Date().toISOString();
   let changed = false;
@@ -127,20 +145,17 @@ export async function markAllNotificationsRead(accountId, email) {
     return { ...item, readAt };
   });
   if (changed) saveNotifications(updatedNotifications);
-  if (email) {
-    const credentials = getAccountPresenceCredentials(email);
-    await markAllGlobalFriendNotificationsRead(credentials);
-    window.dispatchEvent(new Event(notificationsChangedEvent));
-  }
+  if (email) window.dispatchEvent(new Event(notificationsChangedEvent));
 }
 
 export function useNotifications(accountId, email) {
   const [notificationState, setNotificationState] = useState(() => {
     try {
-      return { items: getNotifications(accountId), remoteItems: [], error: '' };
+      return { items: getNotifications(accountId), friendItems: [], remoteItems: [], error: '' };
     } catch (error) {
       return {
         items: [],
+        friendItems: [],
         remoteItems: [],
         error: error instanceof Error ? error.message : 'Não foi possível carregar as notificações.',
       };
@@ -151,6 +166,7 @@ export function useNotifications(accountId, email) {
     let isActive = true;
     const refresh = async () => {
       let items = [];
+      let friendItems = [];
       let remoteItems = [];
       let errorMessage = '';
       try {
@@ -161,15 +177,19 @@ export function useNotifications(accountId, email) {
       if (email) {
         try {
           const credentials = getAccountPresenceCredentials(email);
-          const globalState = await getGlobalFriendState(credentials);
-          remoteItems = globalState.notifications;
+          const [globalState, globalNotifications] = await Promise.all([
+            getGlobalFriendState(credentials),
+            getGlobalNotifications(credentials),
+          ]);
+          friendItems = globalState.notifications;
+          remoteItems = globalNotifications;
         } catch (error) {
           errorMessage = error instanceof Error
             ? error.message
             : 'Não foi possível carregar as notificações globais.';
         }
       }
-      if (isActive) setNotificationState({ items, remoteItems, error: errorMessage });
+      if (isActive) setNotificationState({ items, friendItems, remoteItems, error: errorMessage });
     };
     window.addEventListener(notificationsChangedEvent, refresh);
     window.addEventListener('storage', refresh);
@@ -184,10 +204,10 @@ export function useNotifications(accountId, email) {
   }, [accountId, email]);
 
   return {
-    notifications: [...notificationState.items, ...notificationState.remoteItems]
+    notifications: [...notificationState.items, ...notificationState.friendItems, ...notificationState.remoteItems]
       .sort((first, second) => second.createdAt.localeCompare(first.createdAt)),
     error: notificationState.error,
-    unreadCount: [...notificationState.items, ...notificationState.remoteItems]
+    unreadCount: [...notificationState.items, ...notificationState.friendItems, ...notificationState.remoteItems]
       .filter((item) => !item.readAt).length,
   };
 }

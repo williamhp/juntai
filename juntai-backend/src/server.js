@@ -50,12 +50,32 @@ async function initializeDirectMessagesTable() {
     `);
 }
 
+async function initializeNotificationsTable() {
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS notifications (
+            id BIGINT NOT NULL AUTO_INCREMENT,
+            recipient_id INT NOT NULL,
+            actor_id INT NOT NULL,
+            type VARCHAR(20) NOT NULL,
+            title VARCHAR(100) NOT NULL,
+            message VARCHAR(500) NOT NULL,
+            path VARCHAR(200) NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            read_at TIMESTAMP NULL DEFAULT NULL,
+            PRIMARY KEY (id),
+            KEY idx_notifications_recipient_created (recipient_id, created_at, id),
+            KEY idx_notifications_actor_created (actor_id, created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+}
+
 const app = express();
 app.use(cors());
 app.use(express.json());
 app.use('/api', require('./routes/userRoutes'));
 app.use('/api', require('./routes/friendRoutes'));
 app.use('/api', require('./routes/messageRoutes'));
+app.use('/api', require('./routes/notificationRoutes'));
 
 app.get('/api/health', async (req, res) => {
     try {
@@ -72,6 +92,7 @@ async function startServer() {
         await initializePresenceTable();
         await initializeFriendRequestsTable();
         await initializeDirectMessagesTable();
+        await initializeNotificationsTable();
         console.log('✅ Conectado ao TiDB.');
 
         const port = process.env.PORT || 3000;

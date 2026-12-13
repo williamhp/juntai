@@ -1,4 +1,5 @@
 const db = require('../config/database');
+const NotificationModel = require('./NotificationModel');
 
 function formatMessage(row) {
     return {
@@ -67,6 +68,14 @@ const MessageModel = {
              FROM direct_messages WHERE id = ? LIMIT 1`,
             [result.insertId],
         );
+        await NotificationModel.createForFriends({
+            actorId: senderId,
+            recipientId,
+            type: 'message',
+            title: 'Nova mensagem',
+            message: 'Você recebeu uma nova mensagem.',
+            path: '/mensagens',
+        });
         return formatMessage(rows[0]);
     },
 
