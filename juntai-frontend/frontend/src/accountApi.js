@@ -249,3 +249,104 @@ export async function markAllGlobalFriendNotificationsRead(credentials, baseUrl)
     body: JSON.stringify(friendRequestCredentials(credentials)),
   }, baseUrl);
 }
+
+function messageRequestCredentials(credentials) {
+  if (!credentials?.email || !credentials?.passwordVerifier) {
+    throw new Error('Não foi possível identificar sua conta para acessar as mensagens.');
+  }
+  return {
+    email: credentials.email,
+    passwordVerifier: credentials.passwordVerifier,
+  };
+}
+
+function isValidMessageState(result) {
+  return result
+    && (typeof result.accountId === 'string' || typeof result.accountId === 'number')
+    && Array.isArray(result.contacts)
+    && result.contacts.every((contact) => (
+      contact
+      && (typeof contact.id === 'string' || typeof contact.id === 'number')
+      && typeof contact.name === 'string'
+      && typeof contact.email === 'string'
+    ))
+    && Array.isArray(result.messages)
+    && result.messages.every((message) => (
+      message
+      && (typeof message.id === 'string' || typeof message.id === 'number')
+      && (typeof message.senderId === 'string' || typeof message.senderId === 'number')
+      && (typeof message.recipientId === 'string' || typeof message.recipientId === 'number')
+      && typeof message.text === 'string'
+      && typeof message.sentAt === 'string'
+      && typeof message.time === 'string'
+      && (message.readAt === null || typeof message.readAt === 'string')
+    ));
+}
+
+export async function getGlobalMessageState(credentials, baseUrl) {
+  const result = await requestJson('/api/messages/state', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(messageRequestCredentials(credentials)),
+  }, baseUrl);
+  if (!isValidMessageState(result)) {
+    throw new Error('O estado global das mensagens retornado pelo servidor é inválido.');
+  }
+
+  return {
+    accountId: String(result.accountId),
+    contacts: result.contacts.map((contact) => ({
+      id: String(contact.id),
+      name: contact.name,
+      email: contact.email,
+    })),
+    messages: result.messages.map((message) => ({
+      ...message,
+      id: String(message.id),
+      senderId: String(message.senderId),
+      recipientId: String(message.recipientId),
+    })),
+  };
+}
+
+export async function sendGlobalDirectMessage(credentials, recipientId, text, baseUrl) {
+  if (!/^\d+$/.test(String(recipientId)) || typeof text !== 'string' || !text.trim()) {
+    throw new Error('Selecione um amigo e escreva uma mensagem.');
+  }
+  const result = await requestJson('/api/messages', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...messageRequestCredentials(credentials),
+      recipientId: String(recipientId),
+      text: text.trim(),
+    }),
+  }, baseUrl);
+  if (!result.message || !isValidMessageState({
+    accountId: result.message.senderId,
+    contacts: [],
+    messages: [result.message],
+  })) {
+    throw new Error('O servidor não retornou a mensagem enviada.');
+  }
+  return {
+    ...result.message,
+    id: String(result.message.id),
+    senderId: String(result.message.senderId),
+    recipientId: String(result.message.recipientId),
+  };
+}
+
+export async function markGlobalConversationRead(credentials, otherAccountId, baseUrl) {
+  if (!/^\d+$/.test(String(otherAccountId))) {
+    throw new Error('A conversa selecionada é inválida.');
+  }
+  return requestJson('/api/messages/read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...messageRequestCredentials(credentials),
+      otherAccountId: String(otherAccountId),
+    }),
+  }, baseUrl);
+}

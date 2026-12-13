@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   authenticateGlobalAccount,
+  getGlobalMessageState,
   getGlobalSuggestedAccounts,
   getGlobalFriendState,
   markGlobalFriendNotificationRead,
   registerGlobalAccount,
+  sendGlobalDirectMessage,
+  markGlobalConversationRead,
   sendGlobalFriendRequest,
   updateGlobalUserPresence,
 } from './accountApi.js';
@@ -247,6 +250,81 @@ test('sending and reading friend requests use authenticated API endpoints', asyn
     assert.equal(requests[0].body.recipientId, '8');
     assert.equal(requests[1].url, 'https://api.example.com/api/friend-requests/notifications/read');
     assert.equal(requests[1].body.notificationId, 'friend-request:21');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('global messaging loads friend contacts and normalizes message ids', async () => {
+  const previousFetch = globalThis.fetch;
+  let requestUrl = '';
+  globalThis.fetch = async (url) => {
+    requestUrl = url;
+    return new Response(JSON.stringify({
+      accountId: 7,
+      contacts: [{ id: 8, name: 'Will Derek', email: 'will@example.com' }],
+      messages: [{
+        id: 101,
+        senderId: 8,
+        recipientId: 7,
+        text: 'Olá!',
+        sentAt: '2026-12-13T20:00:00.000Z',
+        time: '17:00',
+        readAt: null,
+      }],
+    }), { status: 200 });
+  };
+
+  try {
+    const state = await getGlobalMessageState({
+      email: 'ana@example.com',
+      passwordVerifier: 'pbkdf2$120000$sha256$',
+    }, 'https://api.example.com');
+
+    assert.equal(requestUrl, 'https://api.example.com/api/messages/state');
+    assert.equal(state.accountId, '7');
+    assert.equal(state.contacts[0].id, '8');
+    assert.equal(state.messages[0].id, '101');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('global messaging sends and marks a friend conversation as read', async () => {
+  const previousFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) });
+    if (url.endsWith('/api/messages')) {
+      return new Response(JSON.stringify({
+        message: {
+          id: 101,
+          senderId: '7',
+          recipientId: '8',
+          text: 'Olá!',
+          sentAt: '2026-12-13T20:00:00.000Z',
+          time: '17:00',
+          readAt: null,
+        },
+      }), { status: 201 });
+    }
+    return new Response(JSON.stringify({ status: 'read' }), { status: 200 });
+  };
+
+  try {
+    const credentials = {
+      email: 'ana@example.com',
+      passwordVerifier: 'pbkdf2$120000$sha256$',
+    };
+    const message = await sendGlobalDirectMessage(credentials, 8, ' Olá! ', 'https://api.example.com');
+    await markGlobalConversationRead(credentials, 8, 'https://api.example.com');
+
+    assert.equal(message.id, '101');
+    assert.equal(requests[0].url, 'https://api.example.com/api/messages');
+    assert.equal(requests[0].body.text, 'Olá!');
+    assert.equal(requests[0].body.recipientId, '8');
+    assert.equal(requests[1].url, 'https://api.example.com/api/messages/read');
+    assert.equal(requests[1].body.otherAccountId, '8');
   } finally {
     globalThis.fetch = previousFetch;
   }

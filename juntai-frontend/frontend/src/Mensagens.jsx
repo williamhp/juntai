@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react';
 import Icon from './Icon';
-import { listRegisteredAccounts } from './auth';
-import { readFriendState, subscribeToFriendState } from './friendStorage';
+import { getAccountPresenceCredentials, listRegisteredAccounts } from './auth';
+import { getGlobalMessageState, markGlobalConversationRead, sendGlobalDirectMessage } from './accountApi';
+import { readFriendState } from './friendStorage';
 import {
   getMessagingContactIds,
   getDirectThreadId,
-  markDirectMessagesRead,
   readMessageThreads,
-  sendDirectMessage,
-  subscribeToDirectMessages,
 } from './messagingStorage';
 
 const contactAvatarClasses = ['avatar-rose', 'avatar-green', 'avatar-violet', 'avatar-blue'];
@@ -82,6 +80,43 @@ function formatThreadMessage(message, currentAccountId) {
   };
 }
 
+function createGlobalMessagingData(globalState, localAccounts, email) {
+  const localAccount = localAccounts.find((account) => account.email.toLowerCase() === email.toLowerCase());
+  const accountById = new Map(localAccounts.map((account) => [account.id, account]));
+  const currentAccount = {
+    ...(localAccount || {}),
+    id: globalState.accountId,
+    email,
+  };
+  const contacts = globalState.contacts.map((contact) => ({
+    ...accountById.get(contact.id),
+    ...contact,
+  }));
+  const threadsById = new Map();
+  globalState.messages.forEach((message) => {
+    const participants = [message.senderId, message.recipientId].sort();
+    const id = getDirectThreadId(participants[0], participants[1]);
+    const thread = threadsById.get(id) || { id, participants, messages: [] };
+    const readBy = [message.senderId];
+    if (message.readAt) readBy.push(message.recipientId);
+    thread.messages.push({
+      id: message.id,
+      senderId: message.senderId,
+      text: message.text,
+      sentAt: message.sentAt,
+      time: message.time,
+      readBy,
+    });
+    threadsById.set(id, thread);
+  });
+  return {
+    currentAccount,
+    contacts,
+    threads: [...threadsById.values()],
+    error: '',
+  };
+}
+
 export default function Mensagens({ user }) {
   const accountId = user?.id;
   const [initialState] = useState(() => loadMessagingData(user));
@@ -99,14 +134,32 @@ export default function Mensagens({ user }) {
   const [actionError, setActionError] = useState('');
 
   useEffect(() => {
-    const refreshMessages = () => setMessageState(loadMessagingData(user));
-    const unsubscribeMessages = subscribeToDirectMessages(refreshMessages);
-    const unsubscribeFriendships = subscribeToFriendState(refreshMessages);
-    return () => {
-      unsubscribeMessages();
-      unsubscribeFriendships();
+    if (!user?.email) return undefined;
+    let isActive = true;
+    const refreshMessages = async () => {
+      try {
+        const credentials = getAccountPresenceCredentials(user.email);
+        const globalState = await getGlobalMessageState(credentials);
+        const accounts = listRegisteredAccounts();
+        if (isActive) setMessageState(createGlobalMessagingData(globalState, accounts, user.email));
+      } catch (loadError) {
+        if (!isActive) return;
+        setMessageState((previous) => ({
+          ...previous,
+          error: loadError instanceof Error
+            ? loadError.message
+            : 'Não foi possível carregar as conversas globais.',
+        }));
+      }
     };
-  }, [accountId, user]);
+
+    refreshMessages();
+    const refreshTimer = window.setInterval(refreshMessages, 10_000);
+    return () => {
+      isActive = false;
+      window.clearInterval(refreshTimer);
+    };
+  }, [accountId, user?.email]);
 
   const directConversations = messageState.contacts.map((contact, index) => {
     const threadId = messageState.currentAccount
@@ -145,35 +198,42 @@ export default function Mensagens({ user }) {
     return matchesUnread && searchText.includes(search.trim().toLowerCase());
   });
 
-  const selectConversation = (conversation) => {
+  const selectConversation = async (conversation) => {
     setActiveChatId(conversation.id);
     setMobileChatOpen(true);
     setActionError('');
     if (conversation.kind === 'person' && messageState.currentAccount) {
       try {
-        markDirectMessagesRead(conversation.id, messageState.currentAccount.id);
-        setMessageState(loadMessagingData(user));
+        const credentials = getAccountPresenceCredentials(messageState.currentAccount.email);
+        await markGlobalConversationRead(credentials, conversation.accountId);
+        const globalState = await getGlobalMessageState(credentials);
+        setMessageState(createGlobalMessagingData(
+          globalState,
+          listRegisteredAccounts(),
+          messageState.currentAccount.email,
+        ));
       } catch (readError) {
         setActionError(readError instanceof Error ? readError.message : 'Não foi possível marcar a conversa como lida.');
       }
     }
   };
 
-  const sendMessage = (event) => {
+  const sendMessage = async (event) => {
     event.preventDefault();
     const text = draft.trim();
     if (!text || !activeChat) return;
 
     try {
       if (activeChat.kind === 'person' && messageState.currentAccount) {
-        const result = sendDirectMessage(
-          messageState.currentAccount.id,
-          activeChat.accountId,
-          text,
-          messageState.currentAccount.name,
-        );
-        setMessageState(loadMessagingData(user));
-        setActionError(result.notificationError);
+        const credentials = getAccountPresenceCredentials(messageState.currentAccount.email);
+        await sendGlobalDirectMessage(credentials, activeChat.accountId, text);
+        const globalState = await getGlobalMessageState(credentials);
+        setMessageState(createGlobalMessagingData(
+          globalState,
+          listRegisteredAccounts(),
+          messageState.currentAccount.email,
+        ));
+        setActionError('');
       } else {
         throw new Error('Esta conversa não está disponível para sua conta.');
       }
