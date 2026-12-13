@@ -22,7 +22,9 @@ async function requestJson(path, options, baseUrl = apiBaseUrl) {
   }
 
   if (!response.ok) {
-    throw new Error(result.erro || 'Não foi possível concluir a operação de conta.');
+    const error = new Error(result.erro || 'Não foi possível concluir a operação de conta.');
+    error.status = response.status;
+    throw error;
   }
   return result;
 }
@@ -74,9 +76,26 @@ export async function getGlobalSuggestedAccounts(excludeAccount, baseUrl) {
 }
 
 export async function updateGlobalUserPresence(credentials, baseUrl) {
-  return requestJson('/api/users/presence', {
+  const updatePresence = () => requestJson('/api/users/presence', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(credentials),
+    body: JSON.stringify({
+      email: credentials.email,
+      passwordVerifier: credentials.passwordVerifier,
+    }),
   }, baseUrl);
+
+  try {
+    return await updatePresence();
+  } catch (error) {
+    if (error.status !== 401) throw error;
+
+    await registerGlobalAccount({
+      name: credentials.name,
+      email: credentials.email,
+      salt: credentials.salt,
+      passwordHash: credentials.passwordHash,
+    }, baseUrl);
+    return updatePresence();
+  }
 }

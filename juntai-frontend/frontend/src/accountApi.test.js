@@ -111,6 +111,44 @@ test('presence heartbeat sends the signed-in account verifier', async () => {
   }
 });
 
+test('presence heartbeat registers a local-only account without sending its password', async () => {
+  const previousFetch = globalThis.fetch;
+  const requestUrls = [];
+  let registrationBody;
+  globalThis.fetch = async (url, options) => {
+    requestUrls.push(url);
+    const body = JSON.parse(options.body);
+    if (url.endsWith('/api/users/presence') && requestUrls.filter((item) => item.endsWith('/api/users/presence')).length === 1) {
+      return new Response(JSON.stringify({ erro: 'Conta não encontrada.' }), { status: 401 });
+    }
+    if (url.endsWith('/api/users')) {
+      registrationBody = body;
+      return new Response(JSON.stringify({ account: { id: 43, name: body.name } }), { status: 201 });
+    }
+    return new Response(JSON.stringify({ status: 'online' }), { status: 200 });
+  };
+
+  try {
+    await updateGlobalUserPresence({
+      name: 'Ana Silva',
+      email: 'ana@example.com',
+      salt: 'a'.repeat(32),
+      passwordHash: 'b'.repeat(64),
+      passwordVerifier: `pbkdf2$120000$sha256$${'a'.repeat(32)}$${'b'.repeat(64)}`,
+    }, 'https://api.example.com');
+
+    assert.deepEqual(requestUrls, [
+      'https://api.example.com/api/users/presence',
+      'https://api.example.com/api/users',
+      'https://api.example.com/api/users/presence',
+    ]);
+    assert.equal(registrationBody.password, undefined);
+    assert.equal(registrationBody.passwordHash, 'b'.repeat(64));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test('global registration reports API validation errors', async () => {
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(

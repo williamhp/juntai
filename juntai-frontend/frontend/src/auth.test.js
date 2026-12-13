@@ -131,7 +131,10 @@ test('presence credentials are derived from the matching local account', () => {
 
   try {
     assert.deepEqual(getAccountPresenceCredentials('ANA@example.com'), {
+      name: 'Ana Silva',
       email: 'ana@example.com',
+      salt: 'a'.repeat(32),
+      passwordHash: 'b'.repeat(64),
       passwordVerifier: `pbkdf2$120000$sha256$${'a'.repeat(32)}$${'b'.repeat(64)}`,
     });
     assert.throws(

@@ -163,7 +163,10 @@ export function getAccountPresenceCredentials(email) {
   }
 
   return {
+    name: account.name,
     email: account.email,
+    salt: account.salt,
+    passwordHash: account.passwordHash,
     passwordVerifier: `pbkdf2$${passwordIterations}$sha256$${account.salt}$${account.passwordHash}`,
   };
 }
