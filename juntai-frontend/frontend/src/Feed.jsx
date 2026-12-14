@@ -18,7 +18,9 @@ import {
   createGlobalFeedPost,
   deleteGlobalFeedPost,
   getGlobalFeed,
+  getGlobalFeedMedia,
   publishGlobalNotification,
+  uploadGlobalFeedMedia,
 } from './accountApi';
 
 const postsStorageKey = 'juntai:feed-posts';
@@ -61,7 +63,7 @@ function isPost(value) {
       && value.attachments.every((attachment) => (
         attachment
         && typeof attachment.id === 'string'
-        && (attachment.type === 'photo' || attachment.type === 'music')
+        && ['photo', 'video', 'music'].includes(attachment.type)
         && typeof attachment.name === 'string'
         && typeof attachment.mimeType === 'string'
       ))
@@ -198,10 +200,39 @@ function createPostId() {
 }
 
 function isValidMediaFile(file, type) {
-  const extensions = type === 'photo'
-    ? /\.(avif|bmp|gif|jpe?g|png|webp)$/i
-    : /\.(aac|flac|m4a|mp3|oga|ogg|opus|wav|webm)$/i;
-  return file.type.startsWith(`${type === 'photo' ? 'image' : 'audio'}/`) || extensions.test(file.name);
+  if (!file || file.size < 1 || file.size > 10 * 1024 * 1024) return false;
+  return Boolean(getMediaMimeType(file, type));
+}
+
+function getMediaMimeType(file, type) {
+  const allowedTypes = {
+    photo: new Set(['image/avif', 'image/bmp', 'image/gif', 'image/jpeg', 'image/png', 'image/webp']),
+    video: new Set(['video/mp4', 'video/webm', 'video/quicktime']),
+    music: new Set([
+      'audio/aac', 'audio/flac', 'audio/mp4', 'audio/mpeg', 'audio/ogg',
+      'audio/opus', 'audio/wav', 'audio/webm', 'audio/x-wav',
+    ]),
+  };
+  const mimeType = file.type.toLowerCase();
+  if (allowedTypes[type].has(mimeType)) return mimeType;
+
+  const extension = file.name.split('.').pop()?.toLowerCase();
+  const fallbackTypes = {
+    photo: { avif: 'image/avif', bmp: 'image/bmp', gif: 'image/gif', jpeg: 'image/jpeg', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' },
+    video: { mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' },
+    music: {
+      aac: 'audio/aac',
+      flac: 'audio/flac',
+      m4a: 'audio/mp4',
+      mp3: 'audio/mpeg',
+      oga: 'audio/ogg',
+      ogg: 'audio/ogg',
+      opus: 'audio/opus',
+      wav: 'audio/wav',
+      webm: 'audio/webm',
+    },
+  };
+  return fallbackTypes[type][extension] || '';
 }
 
 function getInitials(name = '') {
@@ -228,12 +259,14 @@ function ComposerMediaPreview({ file, type }) {
     return () => URL.revokeObjectURL(objectUrl);
   }, [file]);
 
-  return type === 'photo'
-    ? <img ref={mediaRef} alt={`Prévia de ${file.name}`} />
-    : <audio ref={mediaRef} controls preload="metadata">Seu navegador não consegue reproduzir este áudio.</audio>;
+  if (type === 'photo') return <img ref={mediaRef} alt={`Prévia de ${file.name}`} />;
+  if (type === 'video') {
+    return <video ref={mediaRef} controls preload="metadata">Seu navegador não consegue reproduzir este vídeo.</video>;
+  }
+  return <audio ref={mediaRef} controls preload="metadata">Seu navegador não consegue reproduzir este áudio.</audio>;
 }
 
-function PostAttachment({ attachment, ownerId, onPlayTrack }) {
+function PostAttachment({ attachment, ownerId, postId, credentials, onPlayTrack }) {
   const [media, setMedia] = useState({ url: '', error: '' });
 
   useEffect(() => {
@@ -241,7 +274,15 @@ function PostAttachment({ attachment, ownerId, onPlayTrack }) {
     let cancelled = false;
     let objectUrl = '';
 
-    getFeedMedia(attachment.id, ownerId)
+    const loadMedia = attachment.remote
+      ? Promise.resolve().then(() => getGlobalFeedMedia(
+        credentials,
+        ownerId,
+        postId,
+        attachment.id,
+      ))
+      : getFeedMedia(attachment.id, ownerId);
+    loadMedia
       .then((blob) => {
         if (!blob) throw new Error('O arquivo deste anexo não foi encontrado.');
         objectUrl = URL.createObjectURL(blob);
@@ -264,7 +305,7 @@ function PostAttachment({ attachment, ownerId, onPlayTrack }) {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [attachment.id, attachment.type, ownerId]);
+  }, [attachment.id, attachment.remote, attachment.type, credentials, ownerId, postId]);
 
   if (attachment.type === 'music') {
     return (
@@ -279,10 +320,12 @@ function PostAttachment({ attachment, ownerId, onPlayTrack }) {
   }
   if (!media.url) return <p className="post-media-loading">Carregando anexo...</p>;
 
-  return <img className="post-photo" src={media.url} alt={attachment.name} />;
+  return attachment.type === 'video'
+    ? <video className="post-video" src={media.url} controls preload="metadata">Seu navegador não consegue reproduzir este vídeo.</video>
+    : <img className="post-photo" src={media.url} alt={attachment.name} />;
 }
 
-function FeedMusicPlayer({ tracks, libraryError, controllerRef }) {
+function FeedMusicPlayer({ tracks, libraryError, controllerRef, userEmail }) {
   const [activeTrackId, setActiveTrackId] = useState(tracks[0]?.id || '');
   const [audioState, setAudioState] = useState({ trackId: '', url: '', error: '' });
   const [playerError, setPlayerError] = useState(libraryError);
@@ -332,7 +375,14 @@ function FeedMusicPlayer({ tracks, libraryError, controllerRef }) {
     let objectUrl = '';
     const loadAudio = activeTrack.source === 'library'
       ? getMusicFile(activeTrack.mediaId)
-      : getFeedMedia(activeTrack.mediaId, activeTrack.ownerId);
+      : activeTrack.remote
+        ? Promise.resolve().then(() => getGlobalFeedMedia(
+          getAccountPresenceCredentials(userEmail),
+          activeTrack.ownerId,
+          activeTrack.postId,
+          activeTrack.mediaId,
+        ))
+        : getFeedMedia(activeTrack.mediaId, activeTrack.ownerId);
 
     loadAudio
       .then((blob) => {
@@ -359,7 +409,7 @@ function FeedMusicPlayer({ tracks, libraryError, controllerRef }) {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [activeTrack]);
+  }, [activeTrack, userEmail]);
 
   useEffect(() => {
     if (!pendingPlayRef.current || !currentAudio?.url) return;
@@ -544,6 +594,7 @@ export default function Feed({ user }) {
   const [musicLibraryState] = useState(() => loadMusicLibraryTracks(ownerId));
   const [message, setMessage] = useState('');
   const [photoFile, setPhotoFile] = useState(null);
+  const [videoFile, setVideoFile] = useState(null);
   const [musicFile, setMusicFile] = useState(null);
   const [selectedMood, setSelectedMood] = useState(null);
   const [isMoodPickerOpen, setIsMoodPickerOpen] = useState(false);
@@ -561,6 +612,7 @@ export default function Feed({ user }) {
   const [notice, setNotice] = useState('');
   const composerRef = useRef(null);
   const photoInputRef = useRef(null);
+  const videoInputRef = useRef(null);
   const musicInputRef = useRef(null);
   const musicPlayerControllerRef = useRef(null);
   const pendingPostIdRef = useRef('');
@@ -581,6 +633,7 @@ export default function Feed({ user }) {
 
   const author = user?.name || 'Você';
   const initials = getInitials(author);
+  const mediaCredentials = user?.email ? getAccountPresenceCredentials(user.email) : null;
 
   const savePosts = (updatedPosts) => {
     if (initialState.error) throw new Error(initialState.error);
@@ -627,18 +680,44 @@ export default function Feed({ user }) {
             && post.sourceType === 'friend'
           ));
           for (const post of ownFriendPosts) {
+            const attachments = [];
+            const files = [];
+            for (const attachment of post.attachments || []) {
+              const file = await getFeedMedia(attachment.id, ownerId);
+              if (!file) {
+                throw new Error(`O arquivo ${attachment.name} não está mais disponível para sincronização.`);
+              }
+              const mimeType = attachment.mimeType
+                || getMediaMimeType({
+                  name: attachment.name,
+                  size: file.size,
+                  type: file.type || '',
+                }, attachment.type);
+              if (!mimeType) {
+                throw new Error(`O formato do arquivo ${attachment.name} não é aceito para compartilhamento global.`);
+              }
+              const globalAttachment = { ...attachment, mimeType };
+              attachments.push(globalAttachment);
+              files.push({ attachment: globalAttachment, file });
+            }
             const content = post.content.trim()
               || (post.attachments?.some((attachment) => attachment.type === 'photo')
                 ? 'Compartilhou uma foto.'
-                : post.attachments?.some((attachment) => attachment.type === 'music')
-                  ? 'Compartilhou uma música.'
-                  : '');
+                : post.attachments?.some((attachment) => attachment.type === 'video')
+                  ? 'Compartilhou um vídeo.'
+                  : post.attachments?.some((attachment) => attachment.type === 'music')
+                    ? 'Compartilhou uma música.'
+                    : '');
             if (!content && !post.mood) continue;
             await createGlobalFeedPost(credentials, {
               clientId: post.id,
               content,
               mood: post.mood || null,
+              attachments,
             });
+            for (const { attachment, file } of files) {
+              await uploadGlobalFeedMedia(credentials, post.id, attachment, file);
+            }
           }
         }
 
@@ -716,7 +795,7 @@ export default function Feed({ user }) {
   const publishPost = async (event) => {
     event.preventDefault();
     const content = message.trim();
-    if (!content && !photoFile && !musicFile && !selectedMood) return;
+    if (!content && !photoFile && !videoFile && !musicFile && !selectedMood) return;
     if (error) return;
     const selectedCommunity = communities.find((community) => community.id === selectedCommunityId);
     if (audience === 'community' && !selectedCommunity) {
@@ -728,6 +807,7 @@ export default function Feed({ user }) {
     setNotice('');
     setIsPublishing(true);
     const attachments = [];
+    const pendingUploads = [];
     const newPost = {
       id: createPostId(),
       createdAt: new Date().toISOString(),
@@ -748,20 +828,41 @@ export default function Feed({ user }) {
     };
 
     try {
-      for (const [type, file] of [['photo', photoFile], ['music', musicFile]]) {
+      for (const [type, file] of [
+        ['photo', photoFile],
+        ['video', videoFile],
+        ['music', musicFile],
+      ]) {
         if (!file) continue;
         const id = createPostId();
         await saveFeedMedia(id, file, ownerId);
-        attachments.push({ id, type, name: file.name, mimeType: file.type || '' });
+        const attachment = {
+          id,
+          type,
+          name: file.name,
+          mimeType: getMediaMimeType(file, type),
+        };
+        attachments.push(attachment);
+        pendingUploads.push({ attachment, file });
       }
       if (audience === 'friend') {
         const credentials = getAccountPresenceCredentials(user?.email);
         const sharedPost = await createGlobalFeedPost(credentials, {
           clientId: newPost.id,
           content: content
-            || (photoFile ? 'Compartilhou uma foto.' : musicFile ? 'Compartilhou uma música.' : ''),
+            || (photoFile
+              ? 'Compartilhou uma foto.'
+              : videoFile
+                ? 'Compartilhou um vídeo.'
+                : musicFile
+                  ? 'Compartilhou uma música.'
+                  : ''),
           mood: selectedMood,
+          attachments,
         });
+        for (const { attachment, file } of pendingUploads) {
+          await uploadGlobalFeedMedia(credentials, newPost.id, attachment, file);
+        }
         setGlobalPosts((currentPosts) => [
           sharedPost,
           ...currentPosts.filter((post) => post.id !== sharedPost.id),
@@ -770,6 +871,7 @@ export default function Feed({ user }) {
       savePosts([newPost, ...posts]);
       setMessage('');
       setPhotoFile(null);
+      setVideoFile(null);
       setMusicFile(null);
       setSelectedMood(null);
       setIsMoodPickerOpen(false);
@@ -780,11 +882,13 @@ export default function Feed({ user }) {
         try {
           const credentials = getAccountPresenceCredentials(user?.email);
           await publishGlobalNotification(credentials, {
-            type: musicFile ? 'music' : 'post',
-            title: musicFile ? 'Nova música no Feed' : 'Nova publicação',
+            type: musicFile ? 'music' : videoFile ? 'video' : 'post',
+            title: musicFile ? 'Nova música no Feed' : videoFile ? 'Novo vídeo no Feed' : 'Nova publicação',
             message: musicFile
               ? `${author} publicou uma música no Feed.`
-              : `${author} publicou no Feed.`,
+              : videoFile
+                ? `${author} publicou um vídeo no Feed.`
+                : `${author} publicou no Feed.`,
             path: '/feed',
           });
         } catch (notificationError) {
@@ -793,6 +897,16 @@ export default function Feed({ user }) {
       }
     } catch (saveError) {
       const cleanupErrors = [];
+      if (audience === 'friend') {
+        try {
+          const credentials = getAccountPresenceCredentials(user?.email);
+          await deleteGlobalFeedPost(credentials, newPost.id);
+        } catch (cleanupError) {
+          cleanupErrors.push(cleanupError instanceof Error
+            ? cleanupError.message
+            : 'Falha ao remover publicação temporária do servidor.');
+        }
+      }
       for (const attachment of attachments) {
         try {
           await deleteFeedMedia(attachment.id, ownerId);
@@ -985,6 +1099,13 @@ export default function Feed({ user }) {
             <button type="button" aria-label="Remover foto" disabled={isPublishing} onClick={() => setPhotoFile(null)}>Remover</button>
           </div>
         )}
+        {videoFile && (
+          <div className="composer-attachment-preview composer-video-preview">
+            <ComposerMediaPreview file={videoFile} type="video" />
+            <span>{videoFile.name}</span>
+            <button type="button" aria-label="Remover vídeo" disabled={isPublishing} onClick={() => setVideoFile(null)}>Remover</button>
+          </div>
+        )}
         {musicFile && (
           <div className="composer-attachment-preview composer-audio-preview">
             <span><Icon name="music" size={16} /> {musicFile.name}</span>
@@ -1036,6 +1157,25 @@ export default function Feed({ user }) {
           }}
         />
         <input
+          ref={videoInputRef}
+          className="composer-file-input"
+          type="file"
+          accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+          aria-label="Escolher vídeo para a publicação"
+          disabled={isPublishing}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0] || null;
+            event.currentTarget.value = '';
+            if (file && !isValidMediaFile(file, 'video')) {
+              setError('Escolha um vídeo válido de até 10 MB (MP4, WebM ou MOV).');
+              return;
+            }
+            setVideoFile(file);
+            setError('');
+            setNotice('');
+          }}
+        />
+        <input
           ref={musicInputRef}
           className="composer-file-input"
           type="file"
@@ -1058,6 +1198,9 @@ export default function Feed({ user }) {
           <div className="composer-tools">
             <button className="composer-tool" type="button" disabled={isPublishing} onClick={() => photoInputRef.current?.click()}>
               <Icon name="image" size={17} /><span>Foto</span>
+            </button>
+            <button className="composer-tool" type="button" disabled={isPublishing} onClick={() => videoInputRef.current?.click()}>
+              <Icon name="video" size={17} /><span>Vídeo</span>
             </button>
             <button className="composer-tool" type="button" disabled={isPublishing} onClick={() => musicInputRef.current?.click()}>
               <Icon name="music" size={17} /><span>Música</span>
@@ -1109,7 +1252,7 @@ export default function Feed({ user }) {
             <button
               className="primary-button"
               type="submit"
-              disabled={(!message.trim() && !photoFile && !musicFile && !selectedMood)
+              disabled={(!message.trim() && !photoFile && !videoFile && !musicFile && !selectedMood)
                 || Boolean(error)
                 || isPublishing
                 || (audience === 'community' && !communities.length)}
@@ -1124,6 +1267,7 @@ export default function Feed({ user }) {
         tracks={musicTracks}
         libraryError={musicLibraryState.error}
         controllerRef={musicPlayerControllerRef}
+        userEmail={user?.email}
       />
 
       {error && <p className="feed-feedback error" role="alert">{error}</p>}
@@ -1210,6 +1354,8 @@ export default function Feed({ user }) {
                   key={attachment.id}
                   attachment={attachment}
                   ownerId={post.ownerId}
+                  postId={post.id}
+                  credentials={mediaCredentials}
                   onPlayTrack={() => musicPlayerControllerRef.current?.(`post:${post.id}:${attachment.id}`)}
                 />
               ))}

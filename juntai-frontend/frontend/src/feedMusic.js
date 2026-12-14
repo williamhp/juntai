@@ -8,6 +8,7 @@ export function getFeedMusicTracks(posts, libraryTracks = []) {
       mediaId: attachment.id,
       source: 'post',
       ownerId: post.ownerId,
+      ...(attachment.remote === true ? { postId: post.id, remote: true } : {}),
       title: attachment.name,
       artist: post.author,
     })));

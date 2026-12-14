@@ -82,6 +82,28 @@ async function initializeFeedPostsTable() {
             KEY idx_feed_posts_created_at (created_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS feed_post_attachments (
+            author_id INT NOT NULL,
+            post_client_id VARCHAR(80) NOT NULL,
+            attachment_id VARCHAR(80) NOT NULL,
+            type ENUM('photo', 'video', 'music') NOT NULL,
+            name VARCHAR(180) NOT NULL,
+            mime_type VARCHAR(40) NOT NULL,
+            uploaded TINYINT(1) NOT NULL DEFAULT 0,
+            PRIMARY KEY (author_id, post_client_id, attachment_id),
+            KEY idx_feed_attachments_post (author_id, post_client_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS feed_media (
+            author_id INT NOT NULL,
+            post_client_id VARCHAR(80) NOT NULL,
+            attachment_id VARCHAR(80) NOT NULL,
+            media_data MEDIUMBLOB NOT NULL,
+            PRIMARY KEY (author_id, post_client_id, attachment_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
 }
 
 const app = express();

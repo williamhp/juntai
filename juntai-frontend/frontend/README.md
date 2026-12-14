@@ -20,3 +20,10 @@ Copie `.env.example` para `.env` e ajuste `VITE_API_BASE_URL` para o endereço d
 O build de produção usa `.env.production`, com a URL pública do backend. No Render, uma variável
 `VITE_API_BASE_URL` definida no **Static Site** pode substituir esse valor; qualquer alteração exige
 um novo deploy para que o Vite inclua o endereço no build. O cadastro e as sugestões usam o backend.
+
+## Publicações compartilhadas no Feed
+
+Publicações enviadas para **Amigos** são armazenadas no backend e ficam visíveis ao autor e às
+amizades aceitas. O card permite incluir texto, fotos, vídeos MP4/WebM/MOV e músicas compatíveis;
+cada arquivo pode ter até 10 MB. O backend salva os anexos no TiDB e inicializa as tabelas ao iniciar.
+Para publicar a funcionalidade, faça deploy do frontend e do backend.

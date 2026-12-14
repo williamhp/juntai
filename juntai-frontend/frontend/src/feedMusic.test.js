@@ -32,3 +32,20 @@ test('music queue changes tracks in either direction and wraps around', () => {
   assert.equal(getAdjacentMusicTrack(tracks, 'three', 1).id, 'one');
   assert.equal(getAdjacentMusicTrack([], 'missing', 1), null);
 });
+
+test('music queue keeps the remote post identity for authenticated playback', () => {
+  const [track] = getFeedMusicTracks([{
+    id: 'post-a',
+    ownerId: '42',
+    author: 'Ana',
+    attachments: [{
+      id: 'audio-a',
+      type: 'music',
+      name: 'Faixa.mp3',
+      remote: true,
+    }],
+  }]);
+
+  assert.equal(track.postId, 'post-a');
+  assert.equal(track.remote, true);
+});

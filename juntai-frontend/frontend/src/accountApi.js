@@ -219,6 +219,11 @@ function isValidGlobalFeedPost(post) {
     && Number.isFinite(Date.parse(post.createdAt))
     && post.sourceType === 'friend'
     && post.sourceName === 'Amigos'
+    && (post.attachments === undefined || (
+      Array.isArray(post.attachments)
+      && post.attachments.length <= 3
+      && post.attachments.every(isValidGlobalFeedAttachment)
+    ))
     && (post.mood === null || (
       post.mood
       && typeof post.mood.emoji === 'string'
@@ -226,12 +231,32 @@ function isValidGlobalFeedPost(post) {
     ));
 }
 
+function isValidGlobalFeedAttachment(attachment) {
+  const allowedMimeTypes = {
+    photo: /^(image\/(avif|bmp|gif|jpeg|png|webp))$/,
+    video: /^(video\/(mp4|webm|quicktime))$/,
+    music: /^(audio\/(aac|flac|mp4|mpeg|ogg|opus|wav|webm|x-wav))$/,
+  };
+  return attachment
+    && typeof attachment.id === 'string'
+    && /^[\w.:-]{1,80}$/.test(attachment.id)
+    && Object.prototype.hasOwnProperty.call(allowedMimeTypes, attachment.type)
+    && typeof attachment.name === 'string'
+    && attachment.name.trim().length > 0
+    && attachment.name.length <= 180
+    && typeof attachment.mimeType === 'string'
+    && allowedMimeTypes[attachment.type].test(attachment.mimeType);
+}
+
 function normalizeGlobalFeedPost(post) {
   return {
     ...post,
     likes: 0,
     comments: 0,
-    attachments: [],
+    attachments: (post.attachments || []).map((attachment) => ({
+      ...attachment,
+      remote: true,
+    })),
   };
 }
 
@@ -255,7 +280,11 @@ export async function getGlobalFeed(credentials, baseUrl) {
   };
 }
 
-export async function createGlobalFeedPost(credentials, { clientId, content, mood }, baseUrl) {
+export async function createGlobalFeedPost(
+  credentials,
+  { clientId, content, mood, attachments = [] },
+  baseUrl,
+) {
   if (
     typeof clientId !== 'string'
     || !/^[\w.:-]{1,80}$/.test(clientId)
@@ -269,6 +298,13 @@ export async function createGlobalFeedPost(credentials, { clientId, content, moo
       || !mood.label.trim()
       || mood.label.length > 50
     ))
+    || !Array.isArray(attachments)
+    || attachments.length > 3
+    || attachments.some((attachment) => (
+      !isValidGlobalFeedAttachment(attachment)
+      || !attachment.name.trim()
+      || attachment.name.length > 180
+    ))
   ) {
     throw new Error('Os dados da publicação global são inválidos.');
   }
@@ -280,12 +316,108 @@ export async function createGlobalFeedPost(credentials, { clientId, content, moo
       clientId,
       content,
       mood: mood || null,
+      attachments: attachments.map(({ id, type, name, mimeType }) => ({
+        id,
+        type,
+        name: name.trim(),
+        mimeType,
+      })),
     }),
   }, baseUrl);
   if (!result || !isValidGlobalFeedPost(result.post)) {
     throw new Error('O servidor não confirmou a publicação no Feed.');
   }
   return normalizeGlobalFeedPost(result.post);
+}
+
+function globalMediaCredentials(credentials) {
+  const validCredentials = friendRequestCredentials(credentials);
+  return {
+    'X-Juntai-Email': validCredentials.email,
+    'X-Juntai-Verifier': validCredentials.passwordVerifier,
+  };
+}
+
+export async function uploadGlobalFeedMedia(credentials, postId, attachment, file, baseUrl) {
+  if (
+    typeof postId !== 'string'
+    || !/^[\w.:-]{1,80}$/.test(postId)
+    || !attachment
+    || typeof attachment.id !== 'string'
+    || !/^[\w.:-]{1,80}$/.test(attachment.id)
+    || !(file instanceof Blob)
+    || file.size < 1
+    || file.size > 10 * 1024 * 1024
+    || !isValidGlobalFeedAttachment(attachment)
+  ) {
+    throw new Error('O arquivo deve ter até 10 MB e corresponder a um anexo válido.');
+  }
+  const resolvedBaseUrl = (baseUrl || apiBaseUrl).replace(/\/+$/, '');
+  if (!resolvedBaseUrl) {
+    throw new Error('Configure VITE_API_BASE_URL com o endereço do backend para enviar arquivos.');
+  }
+  let response;
+  try {
+    response = await fetch(
+      `${resolvedBaseUrl}/api/feed/media/${encodeURIComponent(postId)}/${encodeURIComponent(attachment.id)}`,
+      {
+        method: 'POST',
+        headers: {
+          ...globalMediaCredentials(credentials),
+          'Content-Type': attachment.mimeType,
+        },
+        body: file,
+      },
+    );
+  } catch {
+    throw new Error('Não foi possível conectar ao servidor para enviar o arquivo.');
+  }
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error('O servidor retornou uma resposta inválida ao enviar o arquivo.');
+  }
+  if (!response.ok) {
+    throw new Error(result.erro || 'Não foi possível enviar o arquivo.');
+  }
+  if (result.status !== 'uploaded') {
+    throw new Error('O servidor não confirmou o envio do arquivo.');
+  }
+}
+
+export async function getGlobalFeedMedia(credentials, authorId, postId, attachmentId, baseUrl) {
+  if (
+    !/^\d+$/.test(String(authorId))
+    || !/^[\w.:-]{1,80}$/.test(String(postId))
+    || !/^[\w.:-]{1,80}$/.test(String(attachmentId))
+  ) {
+    throw new Error('O identificador do arquivo é inválido.');
+  }
+  const resolvedBaseUrl = (baseUrl || apiBaseUrl).replace(/\/+$/, '');
+  if (!resolvedBaseUrl) {
+    throw new Error('Configure VITE_API_BASE_URL com o endereço do backend para abrir arquivos.');
+  }
+  let response;
+  try {
+    response = await fetch(
+      `${resolvedBaseUrl}/api/feed/posts/${encodeURIComponent(authorId)}/${encodeURIComponent(postId)}/media/${encodeURIComponent(attachmentId)}`,
+      { headers: globalMediaCredentials(credentials) },
+    );
+  } catch {
+    throw new Error('Não foi possível conectar ao servidor para carregar o arquivo.');
+  }
+  if (!response.ok) {
+    let message = 'Não foi possível carregar o arquivo da publicação.';
+    try {
+      const result = await response.json();
+      message = result.erro || message;
+    } catch {
+      // Keep the actionable default when the server does not return JSON.
+    }
+    throw new Error(message);
+  }
+  return response.blob();
 }
 
 export async function deleteGlobalFeedPost(credentials, clientId, baseUrl) {

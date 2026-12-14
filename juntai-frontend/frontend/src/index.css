@@ -1588,7 +1588,8 @@ a {
   font-size: 12px;
 }
 
-.composer-attachment-preview img {
+.composer-attachment-preview img,
+.composer-attachment-preview video {
   width: 64px;
   height: 54px;
   border-radius: 7px;
@@ -1718,6 +1719,13 @@ a {
   max-height: 540px;
   object-fit: contain;
   background: #f3f5f8;
+}
+
+.post-video {
+  display: block;
+  width: 100%;
+  max-height: 540px;
+  background: #101318;
 }
 
 .post-music {

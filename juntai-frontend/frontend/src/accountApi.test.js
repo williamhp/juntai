@@ -14,10 +14,12 @@ import {
   publishGlobalNotification,
   createGlobalFeedPost,
   deleteGlobalFeedPost,
+  getGlobalFeedMedia,
   sendGlobalDirectMessage,
   markGlobalConversationRead,
   sendGlobalFriendRequest,
   updateGlobalUserPresence,
+  uploadGlobalFeedMedia,
 } from './accountApi.js';
 
 test('global registration sends the password verifier over the API and normalizes its id', async () => {
@@ -269,6 +271,12 @@ test('global feed loads only validated posts and normalizes display fields', asy
         mood: null,
         sourceType: 'friend',
         sourceName: 'Amigos',
+        attachments: [{
+          id: 'media-a',
+          type: 'video',
+          name: 'video.mp4',
+          mimeType: 'video/mp4',
+        }],
       }],
     }), { status: 200 });
   };
@@ -292,7 +300,13 @@ test('global feed loads only validated posts and normalizes display fields', asy
       sourceName: 'Amigos',
       likes: 0,
       comments: 0,
-      attachments: [],
+      attachments: [{
+        id: 'media-a',
+        type: 'video',
+        name: 'video.mp4',
+        mimeType: 'video/mp4',
+        remote: true,
+      }],
     });
   } finally {
     globalThis.fetch = previousFetch;
@@ -317,6 +331,7 @@ test('global feed creates and deletes posts using account credentials', async ()
           mood: body.mood,
           sourceType: 'friend',
           sourceName: 'Amigos',
+          attachments: body.attachments,
         },
       }), { status: 201 });
     }
@@ -328,17 +343,98 @@ test('global feed creates and deletes posts using account credentials', async ()
       email: 'ana@example.com',
       passwordVerifier: 'pbkdf2$120000$sha256$',
     };
+    const attachment = {
+      id: 'media-a',
+      type: 'video',
+      name: 'video.mp4',
+      mimeType: 'video/mp4',
+    };
     const post = await createGlobalFeedPost(credentials, {
       clientId: 'post-a',
       content: 'Olá!',
       mood: null,
+      attachments: [attachment],
     }, 'https://api.example.com');
     await deleteGlobalFeedPost(credentials, post.id, 'https://api.example.com');
     assert.equal(requests[0].url, 'https://api.example.com/api/feed/posts');
     assert.equal(requests[0].body.email, credentials.email);
     assert.equal(requests[0].body.content, 'Olá!');
+    assert.deepEqual(requests[0].body.attachments, [attachment]);
+    assert.deepEqual(post.attachments, [{ ...attachment, remote: true }]);
     assert.equal(requests[1].url, 'https://api.example.com/api/feed/posts/delete');
     assert.equal(requests[1].body.clientId, 'post-a');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('global feed uploads media and retrieves it with authenticated requests', async () => {
+  const previousFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    if (options.method === 'POST') {
+      return new Response(JSON.stringify({ status: 'uploaded' }), { status: 200 });
+    }
+    return new Response(new Blob(['video bytes'], { type: 'video/mp4' }), { status: 200 });
+  };
+
+  try {
+    const credentials = {
+      email: 'ana@example.com',
+      passwordVerifier: 'pbkdf2$120000$sha256$',
+    };
+    const attachment = {
+      id: 'media-a',
+      type: 'video',
+      name: 'video.mp4',
+      mimeType: 'video/mp4',
+    };
+    await uploadGlobalFeedMedia(
+      credentials,
+      'post-a',
+      attachment,
+      new Blob(['video bytes'], { type: 'video/mp4' }),
+      'https://api.example.com',
+    );
+    const media = await getGlobalFeedMedia(
+      credentials,
+      '7',
+      'post-a',
+      attachment.id,
+      'https://api.example.com',
+    );
+    assert.equal(requests[0].url, 'https://api.example.com/api/feed/media/post-a/media-a');
+    assert.equal(requests[0].options.headers['X-Juntai-Email'], credentials.email);
+    assert.equal(requests[0].options.headers['Content-Type'], 'video/mp4');
+    assert.equal(requests[0].options.body.size, 11);
+    assert.equal(requests[1].url, 'https://api.example.com/api/feed/posts/7/post-a/media/media-a');
+    assert.equal(requests[1].options.headers['X-Juntai-Verifier'], credentials.passwordVerifier);
+    assert.equal(media.type, 'video/mp4');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('global feed rejects media larger than 10 MB before uploading', async () => {
+  const previousFetch = globalThis.fetch;
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    return new Response(JSON.stringify({ status: 'uploaded' }), { status: 200 });
+  };
+  try {
+    await assert.rejects(
+      uploadGlobalFeedMedia(
+        { email: 'ana@example.com', passwordVerifier: 'pbkdf2$120000$sha256$' },
+        'post-a',
+        { id: 'media-a', type: 'video', name: 'video.mp4', mimeType: 'video/mp4' },
+        new Blob([new Uint8Array(10 * 1024 * 1024 + 1)], { type: 'video/mp4' }),
+        'https://api.example.com',
+      ),
+      /até 10 MB/,
+    );
+    assert.equal(fetchCalled, false);
   } finally {
     globalThis.fetch = previousFetch;
   }
